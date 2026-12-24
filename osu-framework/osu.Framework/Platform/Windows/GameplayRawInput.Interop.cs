@@ -21,27 +21,6 @@ namespace osu.Framework.Platform.Windows
             public uint Private;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct Packet
-        {
-            public RawInputHeader Header;
-            public Payload Data;
-        }
-
-        // RAWMOUSE contains a DWORD-aligned button union after usFlags.
-        [StructLayout(LayoutKind.Explicit, Size = 24)]
-        internal struct Payload
-        {
-            [FieldOffset(0)] public RawMouseFlags MouseFlags;
-            [FieldOffset(4)] public ushort Buttons;
-            [FieldOffset(12)] public int X;
-            [FieldOffset(16)] public int Y;
-            [FieldOffset(20)] public uint ExtraInfo;
-            [FieldOffset(0)] public ushort Scan;
-            [FieldOffset(2)] public ushort KeyFlags;
-            [FieldOffset(6)] public ushort VirtualKey;
-        }
-
         [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
         private static extern nint CreateWindowExW(uint exStyle, string className, string? name, uint style, int x, int y,
                                                    int width, int height, nint parent, nint menu, nint instance, nint param);
@@ -69,9 +48,6 @@ namespace osu.Framework.Platform.Windows
 
         [DllImport("user32.dll", ExactSpelling = true)]
         private static extern short GetKeyState(int key);
-
-        [DllImport("user32.dll", ExactSpelling = true)]
-        private static extern uint GetRawInputData(nint input, RawInputCommand command, out Packet packet, ref uint size, uint headerSize);
 
         [DllImport("user32.dll", ExactSpelling = true)]
         private static extern uint GetRegisteredRawInputDevices([Out] RawInputDevice[]? devices, ref uint count, uint size);

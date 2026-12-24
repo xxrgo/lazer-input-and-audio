@@ -1,9 +1,15 @@
 // Licensed under the MIT Licence. See LICENCE at the repository root.
 
+using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using NUnit.Framework;
+using osu.Framework.Input.StateChanges;
+using osu.Framework.Input.StateChanges.Events;
+using osu.Framework.Input.States;
+using osu.Framework.Latency;
 using osu.Framework.Platform.Windows;
+using osu.Framework.Platform.Windows.Native;
 using osuTK.Input;
 
 namespace osu.Framework.Tests.Latency
@@ -40,11 +46,34 @@ namespace osu.Framework.Tests.Latency
         [Test]
         public void PacketOffsets()
         {
-            Assert.That(Marshal.SizeOf<GameplayRawInput.Payload>(), Is.EqualTo(24));
-            Assert.That(Marshal.OffsetOf<GameplayRawInput.Payload>("Buttons").ToInt32(), Is.EqualTo(4));
-            Assert.That(Marshal.OffsetOf<GameplayRawInput.Payload>("X").ToInt32(), Is.EqualTo(12));
-            Assert.That(Marshal.OffsetOf<GameplayRawInput.Payload>("Y").ToInt32(), Is.EqualTo(16));
-            Assert.That(Marshal.OffsetOf<GameplayRawInput.Payload>("VirtualKey").ToInt32(), Is.EqualTo(6));
+            Assert.That(Marshal.SizeOf<RawInputData>(), Is.EqualTo(Marshal.SizeOf<RawInputHeader>() + 24));
+            Assert.That(Marshal.OffsetOf<RawMouse>(nameof(RawMouse.ButtonFlags)).ToInt32(), Is.EqualTo(4));
+            Assert.That(Marshal.OffsetOf<RawMouse>(nameof(RawMouse.LastX)).ToInt32(), Is.EqualTo(12));
+            Assert.That(Marshal.OffsetOf<RawMouse>(nameof(RawMouse.LastY)).ToInt32(), Is.EqualTo(16));
+            Assert.That(Marshal.OffsetOf<RawKeyboard>(nameof(RawKeyboard.VirtualKey)).ToInt32(), Is.EqualTo(6));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TwoEdgesInOnePacketReturnToTheOriginalState(bool held)
+        {
+            var play = new GameplayTimeline(LatencyMode.EventOrder, default, osuTK.Vector2.One);
+            var state = new InputState();
+            state.Mouse.Buttons.SetPressed(MouseButton.Left, held);
+            var recorder = new ButtonRecorder();
+
+            GameplayRawInput.EnqueueButtons(play, RawMouseButtons.LeftDown | RawMouseButtons.LeftUp, 123);
+            foreach (var change in play.Drain())
+                play.Apply(change, state, recorder);
+
+            Assert.That(recorder.States, Is.EqualTo(new[] { !held, held }));
+        }
+
+        private sealed class ButtonRecorder : IInputStateChangeHandler
+        {
+            public readonly List<bool> States = [];
+
+            public void HandleInputStateChange(InputStateChangeEvent e) => States.Add(e.State.Mouse.Buttons.IsPressed(MouseButton.Left));
         }
 
         [Test]

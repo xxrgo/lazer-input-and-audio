@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using osu.Framework.Input;
 using osu.Framework.Input.StateChanges;
+using osu.Framework.Input.States;
 using osu.Framework.Latency;
 using osu.Framework.Logging;
 using osu.Framework.Platform.Windows.Native;
@@ -32,8 +33,6 @@ namespace osu.Framework.Platform.Windows
         private volatile bool stopping;
         private static readonly MouseButton[] buttons = [MouseButton.Left, MouseButton.Right, MouseButton.Middle, MouseButton.Button1, MouseButton.Button2];
         private static readonly int deviceSize = Unsafe.SizeOf<RawInputDevice>();
-        private static readonly uint packetSize = (uint)Unsafe.SizeOf<Packet>();
-        private static readonly uint headerSize = (uint)Unsafe.SizeOf<RawInputHeader>();
         private Point? lastPosition;
         private Rectangle primary;
         private Rectangle desktop;
@@ -182,28 +181,29 @@ namespace osu.Framework.Platform.Windows
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void readPacket(nint handle)
         {
-            uint size = packetSize;
-            uint got = GetRawInputData(handle, RawInputCommand.Input, out var packet, ref size, headerSize);
+            int size = Unsafe.SizeOf<RawInputData>();
+            int headerSize = Unsafe.SizeOf<RawInputHeader>();
+            int got = WinInput.GetRawInputData(handle, RawInputCommand.Input, out var packet, ref size, headerSize);
             long ticks = Stopwatch.GetTimestamp();
-            if (got == uint.MaxValue || got < headerSize + 16) return;
+            if (got < headerSize) return;
 
-            ref readonly var data = ref packet.Data;
-            if (packet.Header.Type == RawInputType.Keyboard)
+            if (packet.Header.Type == RawInputType.Keyboard && got >= headerSize + Unsafe.SizeOf<RawKeyboard>())
             {
-                uint scan = data.Scan == 0 ? MapVirtualKeyW(data.VirtualKey, 4) : data.Scan;
-                bool extended = (data.KeyFlags & 2) != 0 || (scan & 0xff00) == 0xe000;
+                var data = packet.Keyboard;
+                uint scan = data.MakeCode == 0 ? MapVirtualKeyW(data.VirtualKey, 4) : data.MakeCode;
+                bool extended = (data.Flags & 2) != 0 || (scan & 0xff00) == 0xe000;
                 bool numLock = scan is >= 0x47 and <= 0x53 && (GetKeyState(0x90) & 1) != 0;
                 Key key = TranslateKey((ushort)(scan & 0xff), data.VirtualKey, extended, numLock);
                 if (key != Key.Unknown)
-                    play.Enqueue(new KeyboardKeyInput(key, (data.KeyFlags & 1) == 0), InputOrigin.Keyboard, ticks);
+                    play.Enqueue(new KeyboardKeyInput(key, (data.Flags & 1) == 0), InputOrigin.Keyboard, ticks);
             }
-            else if (packet.Header.Type == RawInputType.Mouse && got >= headerSize + 24 && !WinInput.IsTouchEvent(data.ExtraInfo))
-                mouse(in data, ticks);
+            else if (packet.Header.Type == RawInputType.Mouse && got >= headerSize + Unsafe.SizeOf<RawMouse>() && !WinInput.IsTouchEvent(packet.Mouse.ExtraInformation))
+                mouse(in packet.Mouse, ticks);
         }
 
-        private void mouse(in Payload data, long ticks)
+        private void mouse(in RawMouse data, long ticks)
         {
-            bool absolute = (data.MouseFlags & RawMouseFlags.MoveAbsolute) != 0;
+            bool absolute = (data.Flags & RawMouseFlags.MoveAbsolute) != 0;
             if (!rawMouse)
                 pollCursor(ticks);
             else if (absolute)
@@ -217,19 +217,35 @@ namespace osu.Framework.Platform.Windows
                     nextGeometry = ticks + Stopwatch.Frequency / 50;
                 }
 
-                Rectangle area = (data.MouseFlags & RawMouseFlags.VirtualDesktop) != 0 ? desktop : primary;
-                var pos = MapAbsolute(data.X, data.Y, area, origin, penSensitivity);
+                Rectangle area = (data.Flags & RawMouseFlags.VirtualDesktop) != 0 ? desktop : primary;
+                var pos = MapAbsolute(data.LastX, data.LastY, area, origin, penSensitivity);
                 play.Enqueue(new MousePositionAbsoluteInputFromPen { Position = pos, DeviceType = TabletPenDeviceType.Indirect }, InputOrigin.Pen, ticks);
             }
-            else if (data.X != 0 || data.Y != 0)
-                play.Enqueue(new MousePositionRelativeInput { Delta = new Vector2(data.X, data.Y) * sensitivity }, InputOrigin.Mouse, ticks);
+            else if (data.LastX != 0 || data.LastY != 0)
+                play.Enqueue(new MousePositionRelativeInput { Delta = new Vector2(data.LastX, data.LastY) * sensitivity }, InputOrigin.Mouse, ticks);
 
-            if (data.Buttons == 0) return;
-            for (int i = 0; i < buttons.Length; i++)
+            EnqueueButtons(play, data.ButtonFlags, ticks);
+        }
+
+        internal static void EnqueueButtons(GameplayTimeline play, RawMouseButtons flags, long ticks)
+        {
+            for (int i = 0; flags != 0 && i < buttons.Length; i++, flags = (RawMouseButtons)((int)flags >> 2))
             {
-                int flags = (data.Buttons >> (2 * i)) & 3;
-                if ((flags & 1) != 0) play.Enqueue(new MouseButtonInput(buttons[i], true), InputOrigin.Mouse, ticks);
-                if ((flags & 2) != 0) play.Enqueue(new MouseButtonInput(buttons[i], false), InputOrigin.Mouse, ticks);
+                int edges = (int)flags & 3;
+                if (edges == 0) continue;
+                MouseButtonInput change = edges == 3 ? new ButtonCycle(buttons[i]) : new MouseButtonInput(buttons[i], edges == 1);
+                play.Enqueue(change, InputOrigin.Mouse, ticks);
+            }
+        }
+
+        // Both flags can arrive in one packet. A held button must be released first.
+        private sealed class ButtonCycle(MouseButton button) : MouseButtonInput([])
+        {
+            public override void Apply(InputState state, IInputStateChangeHandler handler)
+            {
+                bool held = state.Mouse.Buttons.IsPressed(button);
+                Entries = [new(button, !held), new(button, held)];
+                base.Apply(state, handler);
             }
         }
 

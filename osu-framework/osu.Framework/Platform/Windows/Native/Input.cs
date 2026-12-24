@@ -3,6 +3,7 @@
 
 using System;
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 // ReSharper disable InconsistentNaming
@@ -100,50 +101,60 @@ namespace osu.Framework.Platform.Windows.Native
         /// <summary>Mouse raw input data.</summary>
         public RawMouse Mouse;
 
-        // This struct is a lot larger but the remaining elements have been omitted until required (Keyboard / HID / Touch).
+        // RAWINPUT stores the keyboard and mouse in the same union after the platform-sized header.
+        internal RawKeyboard Keyboard => Unsafe.As<RawMouse, RawKeyboard>(ref Mouse);
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 16)]
+    internal struct RawKeyboard
+    {
+        [FieldOffset(0)] public ushort MakeCode;
+        [FieldOffset(2)] public ushort Flags;
+        [FieldOffset(6)] public ushort VirtualKey;
     }
 
     /// <summary>
     /// Contains information about the state of the mouse.
     /// </summary>
+    [StructLayout(LayoutKind.Explicit)]
     public struct RawMouse
     {
         /// <summary>
         /// The mouse state.
         /// </summary>
-        public RawMouseFlags Flags;
+        [FieldOffset(0)] public RawMouseFlags Flags;
 
         /// <summary>
         /// Flags for the event.
         /// </summary>
-        public RawMouseButtons ButtonFlags;
+        [FieldOffset(4)] public RawMouseButtons ButtonFlags;
 
         /// <summary>
         /// If the mouse wheel is moved, this will contain the delta amount.
         /// </summary>
-        public short ButtonData;
+        [FieldOffset(6)] public short ButtonData;
 
         /// <summary>
         /// Raw button data.
         /// </summary>
-        public uint RawButtons;
+        [FieldOffset(8)] public uint RawButtons;
 
         /// <summary>
         /// The motion in the X direction. This is signed relative motion or
         /// absolute motion, depending on the value of usFlags.
         /// </summary>
-        public int LastX;
+        [FieldOffset(12)] public int LastX;
 
         /// <summary>
         /// The motion in the Y direction. This is signed relative motion or absolute motion,
         /// depending on the value of usFlags.
         /// </summary>
-        public int LastY;
+        [FieldOffset(16)] public int LastY;
 
         /// <summary>
         /// The device-specific additional information for the event.
         /// </summary>
-        public uint ExtraInformation;
+        [FieldOffset(20)] public uint ExtraInformation;
     }
 
     /// <summary>
