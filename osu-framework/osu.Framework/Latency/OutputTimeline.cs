@@ -14,7 +14,8 @@ namespace osu.Framework.Latency
         SharedRefused,
         SharedSlower,
         SharedUnverified,
-        SharedRecovery
+        SharedRecovery,
+        Asio
     }
 
     public readonly record struct OutputBlock(long StartTicks, double BlockMs, double PaddingMs, bool Ready)
@@ -30,14 +31,14 @@ namespace osu.Framework.Latency
     }
 
     /// <summary>
-    /// Written by one WASAPI callback. Derive a device-frame line from a running median
+    /// Written by one output callback. Derive a device-frame line from a running median
     /// of callback origin times, independent of irregular audio thread wakeups.
     /// </summary>
     public sealed class OutputTimeline
     {
         private const LatencyMode measuredOutput = LatencyMode.DeviceDelay | LatencyMode.DetectPeriod | LatencyMode.FrameTimeline |
                                                    LatencyMode.ConfirmJumps | LatencyMode.AudioBuffer | LatencyMode.RatePreparation | LatencyMode.ScheduledSamples |
-                                                   LatencyMode.NegotiateOutput | LatencyMode.ScheduleKeysounds;
+                                                   LatencyMode.NegotiateOutput | LatencyMode.ScheduleKeysounds | LatencyMode.AsioOutput;
 
         public static bool Measuring => (LatencyLab.Mode & measuredOutput) != 0 || TimingStatistics.Enabled;
         public static OutputTimeline? Device => Volatile.Read(ref device);
@@ -55,6 +56,8 @@ namespace osu.Framework.Latency
 
         private readonly double ticksPerFrame;
         private readonly int bytesPerFrame;
+        internal double? DriverLatencyMs { get; init; }
+        internal double? DriverBlockMs { get; init; }
         private readonly double[] queue = new double[64];
         private readonly long[] origins = new long[128];
         private readonly long[] sorted = new long[128];
@@ -76,10 +79,14 @@ namespace osu.Framework.Latency
         private int matchingBlocks;
         internal int WarmupRemaining => Math.Max(0, 64 - Volatile.Read(ref warmup));
         internal int ValidReadings => Volatile.Read(ref readings);
-        public double? DetectedPeriodMs => Volatile.Read(ref currentPeriod) is > 0 and var n ? 1000.0 * n / Frequency : null;
+        public double? DetectedPeriodMs => Volatile.Read(ref currentPeriod) is > 0 and var n ? 1000.0 * n / Frequency : DriverBlockMs;
 
         public double? QueueEstimate(LatencyMode mode)
         {
+            // ASIO reports output latency from the start of this block. A
+            // WASAPI queue estimate or fixed Windows offset doesn't apply.
+            if ((mode & LatencyMode.AsioOutput) != 0 && DriverLatencyMs is double delay)
+                return delay;
             if ((mode & LatencyMode.DeviceDelay) != 0 && Snapshot is { Ready: true } block)
                 return block.PaddingMs;
             if ((mode & LatencyMode.DetectPeriod) != 0)
@@ -211,7 +218,10 @@ namespace osu.Framework.Latency
                 queue[location] = padding;
             }
 
-            var sample = new OutputBlock(sorted[originCount / 2] + advance, ms, readings == 0 ? 0 : queue[readings / 2], readings == queue.Length);
+            // ASIO reports the entire callback-to-output delay after Start. It needs
+            // neither a WASAPI padding probe nor another buffer added to it.
+            double paddingMs = DriverLatencyMs ?? (readings == 0 ? 0 : queue[readings / 2]);
+            var sample = new OutputBlock(sorted[originCount / 2] + advance, ms, paddingMs, DriverLatencyMs.HasValue || readings == queue.Length);
             frames += count;
             int nextVersion = unchecked(version + 1);
             published[nextVersion & 1] = sample;

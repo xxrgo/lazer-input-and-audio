@@ -3,13 +3,14 @@
 using System;
 using ManagedBass;
 using ManagedBass.Mix;
+using osu.Framework.Latency;
 using B = ManagedBass.Bass;
 
 namespace osu.Framework.Audio.Mixing.Bass
 {
     /// <summary>
     /// The audio update thread pulls the music sub-mixer, including tempo and pitch DSP.
-    /// The WASAPI mixer reads only prepared PCM from the push stream. Hitsounds bypass it.
+    /// The output mixer reads only prepared PCM from the push stream. Hitsounds bypass it.
     /// </summary>
     internal sealed class PreparedMusic : IDisposable
     {
@@ -41,14 +42,29 @@ namespace osu.Framework.Audio.Mixing.Bass
 
         internal int QueuedBytes => Math.Max(0, B.StreamPutData(stream, IntPtr.Zero, 0));
 
+        internal bool FillForOutput(OutputTimeline? output)
+        {
+            // ASIO knows its callback length before the first pull. Preserve
+            // normal read-ahead, but always cover at least one entire block.
+            double block = output?.DriverBlockMs ?? output?.Snapshot.BlockMs ?? 10;
+            double target = Math.Clamp(block * 1.5 + 3, 8, 50);
+            if (output?.DriverBlockMs is double driverBlock)
+                target = Math.Max(target, driverBlock + 3);
+            return Fill(target);
+        }
+
         public bool Fill(double targetMs)
         {
-            int target = Math.Min(scratch.Length, (int)Math.Ceiling(rate * targetMs / 1000) * frame_bytes);
-            int want = target - QueuedBytes;
-            if (want <= 0) return true;
-
-            int got = B.ChannelGetData(source, scratch, want);
-            return got > 0 && B.StreamPutData(stream, scratch, got) >= 0;
+            int remaining = (int)Math.Ceiling(rate * targetMs / 1000) * frame_bytes - QueuedBytes;
+            while (remaining > 0)
+            {
+                // Reuse the same scratch buffer even for a large driver request.
+                int got = B.ChannelGetData(source, scratch, Math.Min(remaining, scratch.Length));
+                if (got <= 0 || B.StreamPutData(stream, scratch, got) < 0)
+                    return false;
+                remaining -= got;
+            }
+            return true;
         }
 
         public long Position(int channel)

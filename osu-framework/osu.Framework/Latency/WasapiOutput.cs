@@ -45,13 +45,26 @@ namespace osu.Framework.Latency
 
         public void Start(LatencyMode options, float requestedPeriodMs, long now)
         {
-            bool compare = (options & LatencyMode.NegotiateOutput) != 0;
+            bool asioFallback = (options & LatencyMode.AsioOutput) != 0;
+            bool compare = !asioFallback && (options & LatencyMode.NegotiateOutput) != 0;
             bool shortPeriod = (options & LatencyMode.AudioBuffer) != 0;
-            monitor = compare || shortPeriod;
+            monitor = compare || shortPeriod || asioFallback;
 
             // With zero buffer, BASSWASAPI rounds the shared period up to the supported
             // engine granularity. Keep the framework's minimum request for stock.
-            sharedPeriod = shortPeriod ? requestedPeriodMs / 1000f : float.Epsilon;
+            float period = shortPeriod ? requestedPeriodMs / 1000f : float.Epsilon;
+
+            // A missing ASIO DLL or driver need not interrupt a working shared
+            // stream. Cancel a pending comparison before it can take exclusive control.
+            if (asioFallback && !IsExclusive && Current != null && sharedPeriod == period)
+            {
+                openedAt = now; // Stock playback may have been running without measurements.
+                if (Current.Mode != OutputMode.SharedRecovery)
+                    Current.Mode = OutputMode.Shared;
+                return;
+            }
+
+            sharedPeriod = period;
             startShared(compare ? OutputMode.Comparing : OutputMode.Shared, now);
         }
 

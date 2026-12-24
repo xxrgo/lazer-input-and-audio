@@ -37,6 +37,7 @@ namespace osu.Framework.Latency
         HoldClockOnGap = 1 << 26,
         ReduceGameplayWork = 1 << 27,
         UncapGameplay = 1 << 28,
-        All = (1 << 29) - 1
+        AsioOutput = 1 << 29,
+        All = (1 << 30) - 1
     }
 }

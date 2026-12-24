@@ -315,8 +315,7 @@ namespace osu.Framework.Audio.Mixing.Bass
         {
             if (preparedMusic != null)
             {
-                double block = OutputTimeline.Device?.Snapshot.BlockMs ?? 10;
-                if (!preparedMusic.Fill(Math.Clamp(block * 1.5 + 3, 8, 50)))
+                if (!preparedMusic.FillForOutput(OutputTimeline.Device))
                 {
                     // A device reset or unsupported stream must not leave music silent.
                     preparedMusic.Dispose();

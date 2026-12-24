@@ -24,11 +24,12 @@ namespace osu.Game.Configuration
         // These require the Windows raw input reader, MMCSS or the global
         // audio mixer and its output timestamps. The SDL input path is portable.
         private const LatencyMode windows_only = LatencyMode.NativeInput | LatencyMode.MultimediaScheduling |
-                                                 LatencyMode.AudioBuffer | LatencyMode.NegotiateOutput | LatencyMode.RatePreparation |
+                                                 LatencyMode.AudioBuffer | LatencyMode.NegotiateOutput | LatencyMode.AsioOutput | LatencyMode.RatePreparation |
                                                  LatencyMode.DeviceDelay | LatencyMode.DetectPeriod | LatencyMode.FrameTimeline |
                                                  LatencyMode.HoldClockOnGap | LatencyMode.ScheduledSamples | LatencyMode.ScheduleKeysounds;
 
-        private const LatencyMode manual_options = LatencyMode.NegotiateOutput | LatencyMode.UncapGameplay;
+        // Output takeover and uncapped GPU load both require an explicit choice.
+        private const LatencyMode manual_options = LatencyMode.NegotiateOutput | LatencyMode.AsioOutput | LatencyMode.UncapGameplay;
 
         private readonly OsuConfigManager config;
         private object? player;
@@ -38,6 +39,12 @@ namespace osu.Game.Configuration
         public int Revision { get; private set; }
         public LatencyMode Selected { get; private set; }
         public LatencyMode Saved { get; private set; }
+        public string AsioDevice => config.Get<string>(OsuSetting.AsioDeviceName);
+        public int AsioBuffer => config.Get<int>(OsuSetting.AsioBufferFrames);
+        public int AsioPair => config.Get<int>(OsuSetting.AsioOutputPair);
+        public bool AsioChangePending => Selected.HasFlag(LatencyMode.AsioOutput) &&
+                                         (AsioSettings.RequestedDevice != AsioDevice || AsioSettings.RequestedBufferFrames != AsioBuffer ||
+                                          AsioSettings.RequestedOutputPair != AsioPair);
         public IReadOnlyDictionary<LatencyMode, string> Presets { get; }
 
         public LatencyProfiles(OsuConfigManager config)
@@ -60,7 +67,7 @@ namespace osu.Game.Configuration
                 [InputOnly & Supported] = "Input only",
                 [AudioTiming & Supported] = "Song clock only",
                 [Supported & ~manual_options] = platform == RuntimeInfo.Platform.Windows
-                    ? "All except exclusive audio and uncapped FPS"
+                    ? "All except exclusive audio, ASIO and uncapped FPS"
                     : "All except uncapped FPS"
             };
 
@@ -88,7 +95,17 @@ namespace osu.Game.Configuration
             else if (Saved == LatencyMode.Stock)
                 Saved = Combined & Supported;
 
+            AsioSettings.Configure(AsioDevice, AsioBuffer, AsioPair);
             LatencyLab.Configure(Selected);
+        }
+
+        public void SelectAsio(string device, int frames, int outputPair)
+        {
+            if (device == AsioDevice && frames == AsioBuffer && outputPair == AsioPair) return;
+            config.SetValue(OsuSetting.AsioDeviceName, device);
+            config.SetValue(OsuSetting.AsioBufferFrames, frames);
+            config.SetValue(OsuSetting.AsioOutputPair, outputPair);
+            changed();
         }
 
         public void Select(LatencyMode mode)
@@ -128,7 +145,10 @@ namespace osu.Game.Configuration
         private void changed()
         {
             if (!Playing)
+            {
+                AsioSettings.Configure(AsioDevice, AsioBuffer, AsioPair);
                 LatencyLab.Select(Selected);
+            }
             Revision++;
         }
     }

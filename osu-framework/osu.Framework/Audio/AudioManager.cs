@@ -125,7 +125,7 @@ namespace osu.Framework.Audio
 
         /// <summary>
         /// Whether a global mixer is being used for audio routing.
-        /// For now, this is only the case on Windows when using shared mode WASAPI initialisation.
+        /// On Windows, WASAPI and ASIO both pull from this mixer.
         /// </summary>
         public IBindable<bool> UsingGlobalMixer => usingGlobalMixer;
 
@@ -200,7 +200,7 @@ namespace osu.Framework.Audio
 
             AudioDevice.ValueChanged += _ => scheduler.AddOnce(initCurrentDevice);
             UseExperimentalWasapi.ValueChanged += _ => scheduler.AddOnce(initCurrentDevice);
-            // initCurrentDevice not required for changes to `GlobalMixerHandle` as it is only changed when experimental wasapi is toggled (handled above).
+            // AudioThread also updates the mixers when switching output backends at runtime.
             GlobalMixerHandle.ValueChanged += handle => usingGlobalMixer.Value = handle.NewValue.HasValue;
 
             AddItem(TrackMixer = createAudioMixer(null, nameof(TrackMixer)));

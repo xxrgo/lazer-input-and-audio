@@ -26,6 +26,7 @@ namespace osu.Game.Overlays.Settings.Sections
         private readonly SettingsButtonV2 compare = new SettingsButtonV2();
         private readonly OsuTextFlowContainer status = paragraph();
         private readonly OsuTextFlowContainer audio = paragraph();
+        private AsioControls? asio;
         private bool updating;
         private int revision = -1;
         private double nextAudioRead;
@@ -72,6 +73,8 @@ namespace osu.Game.Overlays.Settings.Sections
                     };
                     switches.Add(item.Bit, toggle);
                     group.Add(new SettingsItemV2(toggle) { Keywords = ["A/B", "latency", item.Group, item.Bit.ToString()] });
+                    if (item.Bit == LatencyMode.AsioOutput)
+                        asio = new AsioControls(group, profiles);
                 }
 
                 Add(group);
@@ -88,12 +91,13 @@ namespace osu.Game.Overlays.Settings.Sections
             foreach (var (bit, toggle) in switches)
                 toggle.Current.Value = profiles.Selected.HasFlag(bit);
             updating = false;
+            asio?.Refresh(true);
 
             int count = BitOperations.PopCount((uint)profiles.Saved);
             string changes = count == 1 ? "1 change" : $"{count} changes";
             bool stock = profiles.Selected == LatencyMode.Stock;
             compare.Text = stock ? $"Try {changes} (B)" : "Compare with stock (A)";
-            status.Text = profiles.Playing && profiles.Selected != LatencyLab.Mode
+            status.Text = profiles.Playing && (profiles.Selected != LatencyLab.Mode || profiles.AsioChangePending)
                 ? "Your changes will apply after this play."
                 : stock ? "A · Stock. Turn on any option below to try it on its own." : $"B · {changes} enabled. Switching to stock saves your choices.";
             nextAudioRead = 0;
@@ -107,10 +111,19 @@ namespace osu.Game.Overlays.Settings.Sections
 
             if (audio.Parent == null || Time.Current < nextAudioRead) return;
             nextAudioRead = Time.Current + 500;
+            asio?.Refresh(false);
             var device = OutputTimeline.Device;
+            bool useAsio = asio != null && LatencyLab.Has(LatencyMode.AsioOutput);
+            if (device?.Mode == OutputMode.Asio)
+            {
+                audio.Text = $"ASIO · {AsioSettings.Status}";
+                return;
+            }
             if (device == null)
             {
-                audio.Text = "Measuring the audio buffer requires a supported Windows device with legacy audio off.";
+                audio.Text = useAsio
+                    ? $"ASIO · {AsioSettings.Status}\nStandard audio selected"
+                    : "Measuring the audio buffer requires a supported Windows device with legacy audio off.";
                 return;
             }
 
@@ -127,9 +140,10 @@ namespace osu.Game.Overlays.Settings.Sections
                 OutputMode.SharedRecovery => "Shared (output recovered)",
                 _ => "Shared"
             };
-            audio.Text = !OutputTimeline.Measuring || block.StartTicks == 0
+            string message = !OutputTimeline.Measuring || block.StartTicks == 0
                 ? $"WASAPI · {mode} · {device.Frequency:N0} Hz"
                 : $"WASAPI · {mode} · Buffer {period} · Queue {queue}";
+            audio.Text = useAsio ? $"ASIO · {AsioSettings.Status}\n{message}" : message;
         }
 
         private sealed partial class PresetDropdown(IReadOnlyDictionary<LatencyMode, string> names) : FormDropdown<LatencyMode>

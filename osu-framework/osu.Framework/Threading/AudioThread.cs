@@ -53,28 +53,45 @@ namespace osu.Framework.Threading
         private static readonly GlobalStatistic<double> cpu_usage = GlobalStatistics.Get<double>("Audio", "Bass CPU%");
 
         private long frameCount;
-        private const LatencyMode deviceOptions = LatencyMode.AudioBuffer | LatencyMode.NegotiateOutput;
+        private const LatencyMode deviceOptions = LatencyMode.AudioBuffer | LatencyMode.NegotiateOutput | LatencyMode.AsioOutput;
         private const LatencyMode outputOptions = deviceOptions | LatencyMode.RatePreparation;
         private LatencyMode lastOutputOptions = LatencyLab.Mode & outputOptions;
 
         private void onNewFrame()
         {
-            if (wasapi != null)
+            if (windowsOutput)
             {
                 var selected = LatencyLab.Mode & outputOptions;
+                var request = AsioRequest.Read(selected);
                 var changed = selected ^ lastOutputOptions;
-                bool restart = (changed & deviceOptions) != 0;
                 int? previous = globalMixerHandle.Value;
-                lastOutputOptions = selected;
-                if (restart)
-                    wasapi.Start(selected, LatencyLab.RequestedPeriodMs, Stopwatch.GetTimestamp());
-                else if ((selected & deviceOptions) != 0)
-                    wasapi.Update(Stopwatch.GetTimestamp(), LatencyLab.PlaybackActive);
+                bool playing = LatencyLab.PlaybackActive;
+                long now = Stopwatch.GetTimestamp();
+                if (!playing && (request != lastAsioRequest || (request == null && (changed & deviceOptions) != 0)))
+                    startOutput(selected, request);
+                else if (asio?.RecoveryRequested(now) == true)
+                {
+                    closeAsio();
+                    AsioSettings.ClearDevices();
+                    AsioSettings.SetStatus("Driver interrupted");
+                    startFallback();
+                }
+                else if (!playing && wasapi != null && (changed & LatencyMode.AudioBuffer) != 0)
+                {
+                    // A shared period change after an ASIO failure is not a driver retry.
+                    lastOutputOptions = selected;
+                    startFallback();
+                }
+                else if (wasapi != null && (lastOutputOptions & deviceOptions) != 0)
+                {
+                    wasapi.Update(now, playing);
+                    if (wasapi.Current == null && previous != null)
+                        restoreBassOutput();
+                }
 
-                if (wasapi.Current == null && (restart || previous != null))
-                    restoreBassOutput();
-
-                if (previous != globalMixerHandle.Value || (changed & LatencyMode.RatePreparation) != 0)
+                if (!playing)
+                    lastOutputOptions = selected;
+                if (previous != globalMixerHandle.Value || (!playing && (changed & LatencyMode.RatePreparation) != 0))
                     updateAudioManagers();
             }
 
@@ -146,6 +163,10 @@ namespace osu.Framework.Threading
 
         private WasapiProcedure? wasapiProcedure;
         private WasapiNotifyProcedure? wasapiNotifyProcedure;
+        private bool windowsOutput;
+        private bool useWasapi;
+        private AsioRequest? lastAsioRequest;
+        private AsioOutput? asio;
         private WasapiOutput? wasapi;
         private int wasapiGeneration;
         private (int Frequency, int Channels) mixerFormat;
@@ -162,17 +183,21 @@ namespace osu.Framework.Threading
             Trace.Assert(deviceId != -1); // The real device ID should always be used, as the -1 device has special cases which are hard to work with.
 
             // Release our own exclusive stream before BASS opens its playback device.
-            if (wasapi?.IsExclusive == true)
-                freeWasapi();
+            if (wasapi?.IsExclusive == true || asio != null)
+                freeOutput();
 
             // Try to initialise the device, or request a re-initialise.
             if (!Bass.Init(deviceId, Flags: (DeviceInitFlags)128)) // 128 == BASS_DEVICE_REINIT
                 return false;
 
-            if (useExperimentalWasapi && deviceId != Bass.NoSoundDevice)
-                attemptWasapiInitialisation();
-            else
-                freeWasapi();
+            freeOutput();
+            windowsOutput = RuntimeInfo.OS == RuntimeInfo.Platform.Windows && deviceId != Bass.NoSoundDevice;
+            useWasapi = useExperimentalWasapi;
+            if (windowsOutput)
+            {
+                var selected = LatencyLab.Mode & outputOptions;
+                startOutput(selected, AsioRequest.Read(selected));
+            }
 
             initialised_devices.Add(deviceId);
             return true;
@@ -184,7 +209,7 @@ namespace osu.Framework.Threading
 
             int selectedDevice = Bass.CurrentDevice;
 
-            freeWasapi();
+            freeOutput();
 
             if (canSelectDevice(deviceId))
             {
@@ -212,13 +237,94 @@ namespace osu.Framework.Threading
             }
         }
 
-        private void attemptWasapiInitialisation()
+        private void startOutput(LatencyMode selected, AsioRequest? request)
         {
-            if (RuntimeInfo.OS != RuntimeInfo.Platform.Windows)
+            closeAsio();
+            lastOutputOptions = selected;
+            lastAsioRequest = request;
+            if (request is { } settings)
+            {
+                if (!LatencyLab.PlaybackActive && tryStartAsio(settings))
+                    return;
+
+                if (LatencyLab.PlaybackActive)
+                {
+                    // Device recovery or a start interrupted by play. Retry when idle.
+                    lastAsioRequest = null;
+                    AsioSettings.SetStatus("Waiting for playback to end");
+                }
+            }
+            else
+                AsioSettings.SetStatus("Off");
+
+            startFallback();
+        }
+
+        private bool tryStartAsio(AsioRequest request)
+        {
+            bool canStart() => !LatencyLab.PlaybackActive && AsioRequest.Read(LatencyLab.Mode) == request;
+
+            var driver = BassAsioDriver.TryLoad();
+            if (driver == null)
+            {
+                AsioSettings.ClearDevices();
+                AsioSettings.SetStatus("bassasio.dll 1.4.3 unavailable");
+                return false;
+            }
+
+            var candidate = new AsioOutput(driver, (handle, buffer, length) => Bass.ChannelGetData(handle, buffer, length));
+            try
+            {
+                bool started = candidate.TryStart(request, rate => prepareGlobalMixer(rate, 2), canStart, releaseWasapi);
+                AsioSettings.SetDevices(driver.Devices, candidate.BufferSizes, candidate.OutputPairCount);
+                if (!started)
+                {
+                    AsioSettings.SetStatus(candidate.Status);
+                    return false;
+                }
+
+                asio = candidate;
+                OutputTimeline.SetDevice(asio.Timeline);
+                AsioSettings.SetStatus(asio.Status);
+                return true;
+            }
+            catch (Exception ex) when (ex is NotSupportedException or System.Runtime.InteropServices.MarshalDirectiveException)
+            {
+                AsioSettings.ClearDevices();
+                AsioSettings.SetStatus("Native callbacks unavailable");
+                return false;
+            }
+            finally
+            {
+                if (asio != candidate)
+                    candidate.Dispose();
+            }
+
+            void releaseWasapi()
+            {
+                closeWasapiStream();
+                wasapi = null;
+            }
+        }
+
+        private void startFallback()
+        {
+            if (!useWasapi)
+            {
+                if (globalMixerHandle.Value != null || lastAsioRequest != null)
+                    restoreBassOutput();
                 return;
+            }
 
+            wasapi ??= createWasapi();
+            wasapi.Start(lastOutputOptions, LatencyLab.RequestedPeriodMs, Stopwatch.GetTimestamp());
+            if (wasapi.Current == null)
+                restoreBassOutput();
+        }
+
+        private WasapiOutput createWasapi()
+        {
             Logger.Log("Attempting local BassWasapi initialisation");
-
             int wasapiDevice = -1;
 
             // BASS and WASAPI indices differ. Match the Windows endpoint ID for a named device.
@@ -244,19 +350,14 @@ namespace osu.Framework.Threading
                 }
             }
 
-            // To keep things in a sane state let's only keep one device initialised via wasapi.
-            freeWasapi();
-            lastOutputOptions = LatencyLab.Mode & outputOptions;
-            wasapi = new WasapiOutput(wasapiDevice, openWasapi);
-            wasapi.Start(lastOutputOptions, LatencyLab.RequestedPeriodMs, Stopwatch.GetTimestamp());
-            if (wasapi.Current == null)
-                restoreBassOutput();
+            return new WasapiOutput(wasapiDevice, openWasapi);
         }
 
         private OutputTimeline? openWasapi(WasapiRequest request)
         {
             // Playback can begin while Windows is opening the device or between buffer attempts.
-            static bool canStartExclusive() => LatencyLab.Has(LatencyMode.NegotiateOutput) && !LatencyLab.PlaybackActive;
+            static bool canStartExclusive() => LatencyLab.Has(LatencyMode.NegotiateOutput) &&
+                                               !LatencyLab.Has(LatencyMode.AsioOutput) && !LatencyLab.PlaybackActive;
 
             float defaultPeriod = 0;
 
@@ -351,20 +452,10 @@ namespace osu.Framework.Threading
                 return null;
             }
 
-            // Avoid discarding the active channel graph for a same-format period
-            // or share mode change. Rebuild only when the decode format changes.
-            if (globalMixerHandle.Value == null || mixerFormat != (format.Frequency, format.Channels))
+            if (prepareGlobalMixer(format.Frequency, format.Channels) == 0)
             {
-                freeGlobalMixer();
-                int handle = BassMix.CreateMixerStream(format.Frequency, format.Channels, BassFlags.MixerNonStop | BassFlags.Decode | BassFlags.Float);
-                if (handle == 0)
-                {
-                    BassWasapi.Free();
-                    return null;
-                }
-
-                mixerFormat = (format.Frequency, format.Channels);
-                globalMixerHandle.Value = handle;
+                BassWasapi.Free();
+                return null;
             }
 
             int index = BassWasapi.CurrentDevice;
@@ -388,9 +479,35 @@ namespace osu.Framework.Threading
             return timeline;
         }
 
+        private int prepareGlobalMixer(int frequency, int channels)
+        {
+            // Preserve the active graph across same-format backend and period changes.
+            if (globalMixerHandle.Value is int existing && mixerFormat == (frequency, channels))
+                return existing;
+
+            freeGlobalMixer();
+            int handle = BassMix.CreateMixerStream(frequency, channels, BassFlags.MixerNonStop | BassFlags.Decode | BassFlags.Float);
+            if (handle != 0)
+            {
+                mixerFormat = (frequency, channels);
+                globalMixerHandle.Value = handle;
+            }
+            return handle;
+        }
+
+        private void closeAsio()
+        {
+            if (asio == null)
+                return;
+
+            asio.Dispose();
+            OutputTimeline.SetDevice(null);
+            asio = null;
+        }
+
         private void closeWasapiStream()
         {
-            if (globalMixerHandle.Value == null || OutputTimeline.Device == null)
+            if (globalMixerHandle.Value == null || OutputTimeline.Device == null || asio != null)
                 return;
 
             wasapiGeneration++;
@@ -407,8 +524,11 @@ namespace osu.Framework.Threading
             globalMixerHandle.Value = null;
         }
 
-        private void freeWasapi()
+        private void freeOutput()
         {
+            windowsOutput = false;
+            closeAsio();
+            AsioSettings.SetStatus("Off");
             closeWasapiStream();
             freeGlobalMixer();
             wasapi = null;
@@ -416,7 +536,7 @@ namespace osu.Framework.Threading
 
         private void restoreBassOutput()
         {
-            Logger.Log("WASAPI unavailable. Resuming BASS playback.", level: LogLevel.Important);
+            Logger.Log("Resuming BASS playback.", level: LogLevel.Important);
             // Keep the controller so a later profile change can retry shared audio.
             closeWasapiStream();
             freeGlobalMixer();

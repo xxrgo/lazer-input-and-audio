@@ -31,6 +31,8 @@ namespace osu.Game.Tests.NonVisual
             storage.Dispose();
             LatencyLab.PlaybackActive = false;
             LatencyLab.Configure(LatencyMode.Stock);
+            AsioSettings.ClearDevices();
+            AsioSettings.Configure(string.Empty, 0);
         }
 
         [Test]
@@ -54,12 +56,12 @@ namespace osu.Game.Tests.NonVisual
             const LatencyMode mix = LatencyMode.IndependentJudgement | LatencyMode.MultimediaScheduling |
                                     LatencyMode.NegotiateOutput | LatencyMode.PreloadSamples | LatencyMode.ScheduleKeysounds |
                                     LatencyMode.DirectHitsounds | LatencyMode.HoldClockOnGap | LatencyMode.ReduceGameplayWork |
-                                    LatencyMode.UncapGameplay;
+                                    LatencyMode.UncapGameplay | LatencyMode.AsioOutput;
             using (var config = new OsuConfigManager(storage))
             {
                 var profiles = new LatencyProfiles(config, RuntimeInfo.Platform.Windows);
                 Assert.That((profiles.Selected | profiles.Saved) & mix, Is.EqualTo(LatencyMode.Stock));
-                const LatencyMode manual = LatencyMode.NegotiateOutput | LatencyMode.UncapGameplay;
+                const LatencyMode manual = LatencyMode.NegotiateOutput | LatencyMode.AsioOutput | LatencyMode.UncapGameplay;
                 Assert.That(profiles.Presets.Keys.Any(p => (p & manual) != 0), Is.False);
                 profiles.Select(mix);
                 profiles.Compare();
@@ -208,7 +210,7 @@ namespace osu.Game.Tests.NonVisual
             section.BuildControls();
             var controls = section.Children.OfType<SettingsSubsection>().SelectMany(g => g.Children).ToArray();
             var rows = controls.OfType<SettingsItemV2>().Select(row => row.Control).OfType<FormCheckBox>().ToArray();
-            var compare = controls.OfType<SettingsButtonV2>().Single();
+            var compare = controls.OfType<SettingsButtonV2>().First();
             var preset = controls.OfType<SettingsItemV2>().Select(row => row.Control).OfType<FormDropdown<LatencyMode>>().Single();
             Assert.That(rows.Length, Is.EqualTo(options.Length));
             Assert.That(preset.Current.Value, Is.EqualTo(LatencyMode.Stock));
@@ -239,6 +241,88 @@ namespace osu.Game.Tests.NonVisual
                 rows[i].SetDefault();
                 Assert.That(LatencyLab.Mode, Is.EqualTo(LatencyMode.Stock));
             }
+        }
+
+        [TestCase(RuntimeInfo.Platform.macOS)]
+        [TestCase(RuntimeInfo.Platform.Linux)]
+        public void OtherDesktopPlatformsHaveUnlimitedWithoutAsio(RuntimeInfo.Platform platform)
+        {
+            using var config = new OsuConfigManager(storage);
+            using var section = new LatencySection(new LatencyProfiles(config, platform));
+            section.BuildControls();
+            var controls = section.Children.OfType<SettingsSubsection>().SelectMany(g => g.Children).OfType<SettingsItemV2>().ToList();
+            var labels = controls.Select(row => row.Control).OfType<FormCheckBox>().Select(box => box.Caption.ToString()).ToList();
+            Assert.That(labels, Does.Contain(LatencyOption.All.Single(o => o.Bit == LatencyMode.UncapGameplay).Title));
+            Assert.That(labels, Does.Not.Contain(LatencyOption.All.Single(o => o.Bit == LatencyMode.AsioOutput).Title));
+            Assert.That(controls.Select(r => r.Control).OfType<FormDropdown<string>>(), Is.Empty);
+        }
+
+        [Test]
+        public void AsioSelectionSurvivesChangingDriversAndComparingProfiles()
+        {
+            using (var config = new OsuConfigManager(storage))
+            {
+                var profiles = new LatencyProfiles(config, RuntimeInfo.Platform.Windows);
+                using var section = new LatencySection(profiles);
+                section.BuildControls();
+                var rows = section.Children.OfType<SettingsSubsection>().SelectMany(g => g.Children).OfType<SettingsItemV2>().ToList();
+                var driver = rows.Select(row => row.Control).OfType<FormDropdown<string>>().Single();
+                var options = rows.Select(row => row.Control).OfType<FormDropdown<int>>().ToList();
+                var buffer = options.Single(c => c.Caption.ToString() == "ASIO buffer");
+                var pair = options.Single(c => c.Caption.ToString() == "ASIO output pair");
+                Assert.That(rows.Single(r => r.Control == driver).CanBeShown.Value, Is.False);
+                AsioSettings.SetDevices(["USB", "PCI", "USB"], [64, 128, 256], 6);
+                profiles.Select(LatencyMode.AsioOutput);
+                section.RefreshChoices();
+                Assert.That(rows.Single(r => r.Control == driver).CanBeShown.Value, Is.True);
+                Assert.That(driver.Items, Is.EqualTo(new[] { string.Empty, "USB", "PCI" }));
+                Assert.That(buffer.Items, Is.EqualTo(new[] { 0, 64, 128, 256 }));
+                driver.Current.Value = "USB";
+                Assert.That(pair.Items, Is.EqualTo(new[] { 0, 1, 2, 3, 4, 5 }));
+                pair.Current.Value = 1;
+                buffer.Current.Value = 64;
+                Assert.That(AsioSettings.RequestedOutputPair, Is.EqualTo(1));
+                Assert.That(AsioSettings.RequestedDevice, Is.EqualTo("USB"));
+                Assert.That(AsioSettings.RequestedBufferFrames, Is.EqualTo(64));
+
+                var player = new object();
+                profiles.Enter(player);
+                pair.Current.Value = 2;
+                Assert.That(profiles.AsioChangePending, Is.True);
+                Assert.That(AsioSettings.RequestedOutputPair, Is.EqualTo(1));
+                driver.Current.Value = "PCI";
+                section.RefreshChoices();
+                Assert.That(pair.Current.Value, Is.Zero);
+                Assert.That(buffer.Current.Value, Is.Zero);
+                buffer.Current.Value = 128;
+                pair.Current.Value = 2;
+                Assert.That(profiles.AsioChangePending, Is.True);
+                Assert.That(AsioSettings.RequestedDevice, Is.EqualTo("USB"));
+                Assert.That(AsioSettings.RequestedBufferFrames, Is.EqualTo(64));
+                profiles.Leave(player);
+                Assert.That(AsioSettings.RequestedDevice, Is.EqualTo("PCI"));
+                Assert.That(AsioSettings.RequestedOutputPair, Is.EqualTo(2));
+                Assert.That(AsioSettings.RequestedBufferFrames, Is.EqualTo(128));
+
+                AsioSettings.ClearDevices();
+                section.RefreshChoices();
+                Assert.That(driver.Current.Value, Is.EqualTo("PCI"));
+                Assert.That(buffer.Current.Value, Is.EqualTo(128));
+                Assert.That(pair.Current.Value, Is.EqualTo(2));
+                Assert.That(pair.Items, Is.EqualTo(new[] { 0, 2 }));
+                profiles.Compare();
+                section.RefreshChoices();
+                Assert.That(rows.Single(r => r.Control == buffer).CanBeShown.Value, Is.False);
+                config.Save();
+            }
+
+            using var saved = new OsuConfigManager(storage);
+            var restored = new LatencyProfiles(saved, RuntimeInfo.Platform.Windows);
+            Assert.That(AsioRequest.Read(LatencyLab.Mode), Is.Null);
+            restored.Compare();
+            Assert.That(AsioRequest.Read(LatencyLab.Mode)?.Device, Is.EqualTo("PCI"));
+            Assert.That(AsioRequest.Read(LatencyLab.Mode)?.BufferFrames, Is.EqualTo(128));
+            Assert.That(AsioRequest.Read(LatencyLab.Mode)?.OutputPair, Is.EqualTo(2));
         }
     }
 }

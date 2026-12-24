@@ -53,6 +53,8 @@ namespace osu.Game.Overlays.Settings.Sections
                 "Requests 1 ms by default. Windows can round this up. Repeated dropouts restore the device default."),
             new(LatencyMode.NegotiateOutput, Output, "Try exclusive audio on Windows",
                 "Compare WASAPI modes and keep exclusive only if faster. This can silence other apps. Requires legacy audio off."),
+            new(LatencyMode.AsioOutput, Output, "Use ASIO on Windows",
+                "Requires an ASIO driver and bassasio.dll 1.4.3. Takes priority over exclusive WASAPI and can silence other apps."),
             new(LatencyMode.DetectPeriod, Output, "Detect the audio buffer period",
                 "Estimate delay from the size of the audio blocks while the output queue is being measured."),
             new(LatencyMode.DeviceDelay, Output, "Measure audio output delay",

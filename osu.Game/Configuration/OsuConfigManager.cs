@@ -44,6 +44,9 @@ namespace osu.Game.Configuration
             SetDefault(OsuSetting.InputTimingSaved, (int)LatencyProfiles.Combined, 0, (int)Framework.Latency.LatencyMode.All);
             SetDefault(OsuSetting.InputTimingExtraSelection, 0, 0);
             SetDefault(OsuSetting.InputTimingExtraSaved, 0, 0);
+            SetDefault(OsuSetting.AsioDeviceName, string.Empty);
+            SetDefault(OsuSetting.AsioBufferFrames, 0, 0, 384000);
+            SetDefault(OsuSetting.AsioOutputPair, 0, 0);
 
             // UI/selection defaults
             SetDefault(OsuSetting.Ruleset, string.Empty);
@@ -518,5 +521,8 @@ namespace osu.Game.Configuration
         InputTimingSaved,
         InputTimingExtraSelection,
         InputTimingExtraSaved,
+        AsioDeviceName,
+        AsioBufferFrames,
+        AsioOutputPair,
     }
 }
