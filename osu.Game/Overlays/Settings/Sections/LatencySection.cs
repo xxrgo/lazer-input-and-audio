@@ -56,7 +56,7 @@ namespace osu.Game.Overlays.Settings.Sections
             controls.Add(new SettingsItemV2(preset) { ShowRevertToDefaultButton = false });
             preset.Current.ValueChanged += selection => profiles.Select(selection.NewValue);
 
-            foreach (var items in LatencyOption.All.GroupBy(option => option.Group))
+            foreach (var items in LatencyOption.All.Where(option => profiles.Supported.HasFlag(option.Bit)).GroupBy(option => option.Group))
             {
                 var group = new Group(items.Key);
                 if (items.Key == LatencyOption.Output)
@@ -105,7 +105,7 @@ namespace osu.Game.Overlays.Settings.Sections
             if (revision != profiles.Revision)
                 RefreshChoices();
 
-            if (Time.Current < nextAudioRead) return;
+            if (audio.Parent == null || Time.Current < nextAudioRead) return;
             nextAudioRead = Time.Current + 500;
             var device = OutputTimeline.Device;
             if (device == null)

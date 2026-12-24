@@ -6,7 +6,7 @@ An unofficial fork of [lazer 2026.1223.1](https://github.com/ppy/osu/releases/ta
 
 For Linux and macOS, check the [release assets](https://github.com/xxrgo/lazer-input-and-audio/releases) for your architecture. Close lazer, extract the archive into a new folder and follow the [setup instructions](PLAYTEST.md) to copy the required libraries from your installed game.
 
-In **Settings → Input and audio**, choose **Input + song clock** for the same 11 changes as Playtest 2, or build your own mix. **A** uses stock timing. **B** restores the changes you picked.
+In **Settings → Input and audio**, choose **Input + song clock** for 11 changes on Windows or seven on macOS and Linux. You can also build your own mix. **A** uses stock timing. **B** restores the changes you picked.
 
 ### New in Playtest 4
 

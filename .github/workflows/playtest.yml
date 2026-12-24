@@ -45,6 +45,16 @@ jobs:
           dotnet-version: "10.0.x"
           cache: false
 
+      - name: Check the native desktop profile and settings overlay
+        shell: bash
+        env:
+          SDL_AUDIODRIVER: dummy
+          SDL_VIDEODRIVER: dummy
+        run: |
+          dotnet test osu.Game.Tests/osu.Game.Tests.csproj -c Release \
+            --filter 'FullyQualifiedName~NonVisual.LatencyProfilesTest|FullyQualifiedName~NonVisual.LatencySectionTest' \
+            --artifacts-path "$RUNNER_TEMP/tests"
+
       - name: Publish and verify playtest
         shell: bash
         run: |

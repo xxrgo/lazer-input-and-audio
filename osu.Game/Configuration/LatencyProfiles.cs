@@ -1,6 +1,7 @@
 // Licensed under the MIT Licence. See LICENCE at the repository root.
 
 using System.Collections.Generic;
+using osu.Framework;
 using osu.Framework.Latency;
 
 namespace osu.Game.Configuration
@@ -20,30 +21,44 @@ namespace osu.Game.Configuration
         private const LatencyMode playtest3_options = (LatencyMode)((1 << 25) - 1);
         private const LatencyMode later_options = LatencyMode.All & ~playtest3_options;
 
+        // These require the Windows raw input reader, MMCSS or the global
+        // audio mixer and its output timestamps. The SDL input path is portable.
+        private const LatencyMode windows_only = LatencyMode.NativeInput | LatencyMode.MultimediaScheduling |
+                                                 LatencyMode.AudioBuffer | LatencyMode.NegotiateOutput | LatencyMode.RatePreparation |
+                                                 LatencyMode.DeviceDelay | LatencyMode.DetectPeriod | LatencyMode.FrameTimeline |
+                                                 LatencyMode.HoldClockOnGap | LatencyMode.ScheduledSamples | LatencyMode.ScheduleKeysounds;
+
         private readonly OsuConfigManager config;
         private object? player;
 
         public bool Playing => player != null;
+        public LatencyMode Supported { get; }
         public int Revision { get; private set; }
         public LatencyMode Selected { get; private set; }
         public LatencyMode Saved { get; private set; }
         public IReadOnlyDictionary<LatencyMode, string> Presets { get; }
 
         public LatencyProfiles(OsuConfigManager config)
+            : this(config, RuntimeInfo.OS)
+        {
+        }
+
+        internal LatencyProfiles(OsuConfigManager config, RuntimeInfo.Platform platform)
         {
             this.config = config;
+            Supported = platform == RuntimeInfo.Platform.Windows ? LatencyMode.All : LatencyMode.All & ~windows_only;
 
             // Preserve both columns from Playtest 1 as presets. Their original values are never overwritten.
-            var a = (LatencyMode)config.Get<int>(OsuSetting.InputTimingA);
-            var b = (LatencyMode)config.Get<int>(OsuSetting.InputTimingB);
+            var a = (LatencyMode)config.Get<int>(OsuSetting.InputTimingA) & Supported;
+            var b = (LatencyMode)config.Get<int>(OsuSetting.InputTimingB) & Supported;
             var presets = new Dictionary<LatencyMode, string>
             {
                 [LatencyMode.Stock] = "Stock",
-                [Combined] = "Input + song clock",
-                [InputOnly] = "Input only",
-                [AudioTiming] = "Song clock only",
+                [Combined & Supported] = "Input + song clock",
+                [InputOnly & Supported] = "Input only",
+                [AudioTiming & Supported] = "Song clock only",
                 // Exclusive output can interrupt other apps. Require its own checkbox.
-                [LatencyMode.All & ~LatencyMode.NegotiateOutput] = "All except exclusive audio"
+                [Supported & ~LatencyMode.NegotiateOutput] = platform == RuntimeInfo.Platform.Windows ? "All except exclusive audio" : "All available changes"
             };
 
             presets.TryAdd(a, "Previous setup A");
@@ -63,17 +78,19 @@ namespace osu.Game.Configuration
                 Saved = (LatencyMode)config.Get<int>(OsuSetting.InputTimingSaved) | ((LatencyMode)config.Get<int>(OsuSetting.InputTimingExtraSaved) & later_options);
             }
 
+            Selected &= Supported;
+            Saved &= Supported;
             if (Selected != LatencyMode.Stock)
                 Saved = Selected;
             else if (Saved == LatencyMode.Stock)
-                Saved = Combined;
+                Saved = Combined & Supported;
 
             LatencyLab.Configure(Selected);
         }
 
         public void Select(LatencyMode mode)
         {
-            mode &= LatencyMode.All;
+            mode &= Supported;
             if (mode == Selected) return;
 
             Selected = mode;
