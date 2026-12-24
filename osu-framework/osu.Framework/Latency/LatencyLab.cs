@@ -13,6 +13,16 @@ namespace osu.Framework.Latency
     {
         private static volatile LatencyMode mode;
         public static LatencyMode Mode => mode;
+        private static volatile bool playbackActive;
+
+        // Covers breaks, replay playback and rulesets without a live input reader.
+        public static bool PlaybackActive
+        {
+            get => playbackActive || Current != null;
+            set => playbackActive = value;
+        }
+
+        public static bool UsesEventTime => (Mode & (LatencyMode.EventTime | LatencyMode.IndependentJudgement)) != 0;
         public static float RequestedPeriodMs { get; private set; } = 1;
 
         public static void Configure(LatencyMode mode)
@@ -27,7 +37,7 @@ namespace osu.Framework.Latency
 
         public static bool Select(LatencyMode next)
         {
-            if (Current != null) return false;
+            if (PlaybackActive) return false;
             mode = next & LatencyMode.All;
             return true;
         }

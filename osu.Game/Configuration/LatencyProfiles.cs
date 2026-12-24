@@ -37,7 +37,8 @@ namespace osu.Game.Configuration
                 [Combined] = "Input + song clock",
                 [InputOnly] = "Input only",
                 [AudioTiming] = "Song clock only",
-                [LatencyMode.All] = "All changes"
+                // Exclusive output can interrupt other apps. Require its own checkbox.
+                [LatencyMode.All & ~LatencyMode.NegotiateOutput] = "All except exclusive audio"
             };
 
             presets.TryAdd(a, "Previous setup A");
@@ -85,6 +86,7 @@ namespace osu.Game.Configuration
         public void Enter(object owner)
         {
             player = owner;
+            LatencyLab.PlaybackActive = true;
             Revision++;
         }
 
@@ -92,6 +94,7 @@ namespace osu.Game.Configuration
         {
             if (player != owner) return;
             player = null;
+            LatencyLab.PlaybackActive = false;
             changed();
         }
 

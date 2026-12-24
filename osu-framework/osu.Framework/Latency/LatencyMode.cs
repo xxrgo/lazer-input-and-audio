@@ -28,6 +28,11 @@ namespace osu.Framework.Latency
         ConfirmJumps = 1 << 17,
         WakeOnInput = 1 << 18,
         PreciseFrameWait = 1 << 19,
-        All = (1 << 20) - 1
+        IndependentJudgement = 1 << 20,
+        MultimediaScheduling = 1 << 21,
+        NegotiateOutput = 1 << 22,
+        PreloadSamples = 1 << 23,
+        ScheduleKeysounds = 1 << 24,
+        All = (1 << 25) - 1
     }
 }

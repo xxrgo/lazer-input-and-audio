@@ -33,6 +33,10 @@ namespace osu.Game.Overlays.Settings.Sections
                 "Let a key or button interrupt the wait for the next update in multithreaded mode."),
             new(LatencyMode.ExpiryGuard, timing, "Delay automatic misses by 4 ms",
                 "Wait up to 4 ms before marking a miss. Taps and cursor movement are processed immediately."),
+            new(LatencyMode.IndependentJudgement, timing, "Judge hits on a separate thread",
+                "Use tap times during slow updates in osu! and osu!mania. Unsupported inputs and mods use normal judgement."),
+            new(LatencyMode.MultimediaScheduling, timing, "Prioritise gameplay threads on Windows",
+                "Use MMCSS to give the separate input and judgement threads priority during play."),
 
             new(LatencyMode.IndependentUpdate, frames, "Separate updates from drawing",
                 "Keep gameplay running through slow frames. Targets at least 1,000 updates per second and can use more CPU."),
@@ -43,6 +47,8 @@ namespace osu.Game.Overlays.Settings.Sections
 
             new(LatencyMode.AudioBuffer, Output, "Request a custom audio period",
                 "Requests 1 ms by default. Windows can round this up. Repeated dropouts restore the device default."),
+            new(LatencyMode.NegotiateOutput, Output, "Try exclusive audio on Windows",
+                "Compare WASAPI modes and keep exclusive only if faster. This can silence other apps. Requires legacy audio off."),
             new(LatencyMode.DetectPeriod, Output, "Detect the audio buffer period",
                 "Estimate delay from the size of the audio blocks while the output queue is being measured."),
             new(LatencyMode.DeviceDelay, Output, "Measure audio output delay",
@@ -59,6 +65,10 @@ namespace osu.Game.Overlays.Settings.Sections
 
             new(LatencyMode.ImmediateSamples, samples, "Wake audio on a hit",
                 "Let hitsounds interrupt the audio thread’s wait for its next update."),
+            new(LatencyMode.PreloadSamples, samples, "Preload hitsounds",
+                "Prepare samples as notes appear to reduce first-hit delay."),
+            new(LatencyMode.ScheduleKeysounds, samples, "Time automatic hitsounds precisely",
+                "Keep Autoplay and Cinema hitsounds evenly spaced. Your own taps still play immediately."),
             new(LatencyMode.ScheduledSamples, samples, "Time storyboard sounds precisely",
                 "Start scheduled sounds within an audio block so fast, evenly spaced sounds stay in rhythm.")
         ];

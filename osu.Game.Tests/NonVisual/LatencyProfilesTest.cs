@@ -28,6 +28,7 @@ namespace osu.Game.Tests.NonVisual
         public void TearDown()
         {
             storage.Dispose();
+            LatencyLab.PlaybackActive = false;
             LatencyLab.Configure(LatencyMode.Stock);
         }
 
@@ -47,6 +48,30 @@ namespace osu.Game.Tests.NonVisual
         }
 
         [Test]
+        public void ExperimentalOptionsAreOptInAndSurviveComparison()
+        {
+            const LatencyMode mix = LatencyMode.IndependentJudgement | LatencyMode.MultimediaScheduling |
+                                    LatencyMode.NegotiateOutput | LatencyMode.PreloadSamples | LatencyMode.ScheduleKeysounds;
+            using (var config = new OsuConfigManager(storage))
+            {
+                var profiles = new LatencyProfiles(config);
+                Assert.That((profiles.Selected | profiles.Saved) & mix, Is.EqualTo(LatencyMode.Stock));
+                Assert.That(profiles.Presets.Keys.Any(p => p.HasFlag(LatencyMode.NegotiateOutput)), Is.False);
+                profiles.Select(mix);
+                profiles.Compare();
+                config.Save();
+            }
+
+            using var reloaded = new OsuConfigManager(storage);
+            var choices = new LatencyProfiles(reloaded);
+            Assert.That(choices.Selected, Is.EqualTo(LatencyMode.Stock));
+            choices.Compare();
+            Assert.That(LatencyLab.Mode, Is.EqualTo(mix));
+            choices.Compare();
+            Assert.That(LatencyLab.Mode, Is.EqualTo(LatencyMode.Stock));
+        }
+
+        [Test]
         public void SwitchingProfilesDoesNotChangeAnActivePlay()
         {
             using var config = new OsuConfigManager(storage);
@@ -55,11 +80,14 @@ namespace osu.Game.Tests.NonVisual
             profiles.Compare();
             var player = new object();
             profiles.Enter(player);
+            Assert.That(LatencyLab.PlaybackActive, Is.True);
+            Assert.That(LatencyLab.Select(LatencyMode.NegotiateOutput), Is.False);
             profiles.Select(LatencyMode.MusicClock);
             Assert.That(LatencyLab.Mode, Is.EqualTo(LatencyProfiles.Combined));
             profiles.Leave(new object());
             Assert.That(LatencyLab.Mode, Is.EqualTo(LatencyProfiles.Combined));
             profiles.Leave(player);
+            Assert.That(LatencyLab.PlaybackActive, Is.False);
             Assert.That(LatencyLab.Mode, Is.EqualTo(LatencyMode.MusicClock));
         }
 
