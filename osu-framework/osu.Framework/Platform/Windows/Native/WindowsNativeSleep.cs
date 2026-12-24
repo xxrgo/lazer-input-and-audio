@@ -2,6 +2,8 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace osu.Framework.Platform.Windows.Native
 {
@@ -34,13 +36,25 @@ namespace osu.Framework.Platform.Windows.Native
             }
         }
 
-        public bool Sleep(TimeSpan duration)
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        private static extern unsafe uint WaitForMultipleObjects(uint count, nint* handles, bool waitAll, uint timeout);
+
+        public bool Sleep(TimeSpan duration) => Sleep(duration, null);
+
+        internal unsafe bool Sleep(TimeSpan duration, AutoResetEvent? wake)
         {
             if (waitableTimer == IntPtr.Zero) return false;
 
             // Not sure if we want to fall back to Thread.Sleep on failure here, needs further investigation.
             if (Execution.SetWaitableTimerEx(waitableTimer, Execution.CreateFileTime(duration), 0, null, 0, IntPtr.Zero, 0))
             {
+                if (wake != null)
+                {
+                    // An input or sample request can preempt the timer.
+                    nint* handles = stackalloc nint[2] { wake.SafeWaitHandle.DangerousGetHandle(), waitableTimer };
+                    return WaitForMultipleObjects(2, handles, false, uint.MaxValue) != uint.MaxValue;
+                }
+
                 Execution.WaitForSingleObject(waitableTimer, Execution.INFINITE);
                 return true;
             }

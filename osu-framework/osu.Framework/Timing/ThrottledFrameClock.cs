@@ -4,6 +4,7 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
+using osu.Framework.Latency;
 using osu.Framework.Platform;
 using osu.Framework.Platform.Linux.Native;
 using osu.Framework.Platform.Windows.Native;
@@ -59,8 +60,47 @@ namespace osu.Framework.Timing
 
         private double accumulatedSleepError;
 
+        internal bool IsPresentationThread;
+        internal bool IsGameplayThread;
+        internal bool IsAudioThread;
+        private FrameDeadline deadline;
+        private TimerMargin timerMargin;
+
         private void throttle()
         {
+            if (IsAudioThread && LatencyLab.Has(LatencyMode.ImmediateSamples))
+            {
+                // Do not add early wakes for hitsounds to the next sleep.
+                TimeSlept = sleepAndUpdateCurrent(1000d / MaximumUpdateHz - ElapsedFrameTime, SampleTiming.Wake);
+                return;
+            }
+
+            var play = LatencyLab.Current;
+            if (play != null && (IsPresentationThread || IsGameplayThread))
+            {
+                double hz = IsGameplayThread && play.Has(LatencyMode.IndependentUpdate) ? Math.Max(1000, MaximumUpdateHz) : MaximumUpdateHz;
+                if (IsGameplayThread && play.Has(LatencyMode.WakeOnInput))
+                {
+                    // An early wake starts a new update interval. Never charge the
+                    // unslept time to the next frame or to the render limiter.
+                    accumulatedSleepError = 0;
+                    deadline = default;
+                    TimeSlept = sleepAndUpdateCurrent(1000d / hz - ElapsedFrameTime, GameplayTimeline.InputReady);
+                    return;
+                }
+
+                bool precise = IsPresentationThread && play.Has(LatencyMode.PreciseFrameWait) && nativeSleep is WindowsNativeSleep;
+                if (play.Has(LatencyMode.FramePacing) || hz != MaximumUpdateHz || precise)
+                {
+                    accumulatedSleepError = 0;
+                    double period = 1000d / hz;
+                    double wait = deadline.WaitMilliseconds(LastFrameTime, CurrentTime, period);
+                    TimeSlept = precise && wait > 0 ? waitUntilFrame(wait, period) : sleepAndUpdateCurrent(wait);
+                    return;
+                }
+            }
+
+            deadline = default;
             double excessFrameTime = 1000d / MaximumUpdateHz - ElapsedFrameTime;
 
             TimeSlept = sleepAndUpdateCurrent(Math.Max(0, excessFrameTime + accumulatedSleepError));
@@ -71,7 +111,25 @@ namespace osu.Framework.Timing
             accumulatedSleepError = Math.Max(-1000 / 30.0, accumulatedSleepError);
         }
 
-        private double sleepAndUpdateCurrent(double milliseconds)
+        private double waitUntilFrame(double wait, double period)
+        {
+            double before = CurrentTime;
+            long start = Stopwatch.GetTimestamp();
+            long target = start + (long)(wait * Stopwatch.Frequency / 1000);
+            double sleep = wait - timerMargin.ForPeriod(period);
+            if (sleep > 0)
+            {
+                sleepAndUpdateCurrent(sleep);
+                timerMargin.Observe(Stopwatch.GetElapsedTime(start).TotalMilliseconds - sleep);
+            }
+
+            while (Stopwatch.GetTimestamp() < target)
+                Thread.SpinWait(4);
+
+            return (CurrentTime = SourceTime) - before;
+        }
+
+        private double sleepAndUpdateCurrent(double milliseconds, AutoResetEvent? wake = null)
         {
             // By returning here, in cases where the game is not keeping up, we don't yield.
             // Not 100% sure if we want to do this, but let's give it a try.
@@ -82,7 +140,12 @@ namespace osu.Framework.Timing
 
             TimeSpan timeSpan = TimeSpan.FromMilliseconds(milliseconds);
 
-            if (nativeSleep?.Sleep(timeSpan) != true)
+            if (wake != null && nativeSleep is WindowsNativeSleep windows)
+            {
+                if (!windows.Sleep(timeSpan, wake))
+                    wake.WaitOne(timeSpan);
+            }
+            else if (nativeSleep?.Sleep(timeSpan) != true)
                 Thread.Sleep(timeSpan);
 
             return (CurrentTime = SourceTime) - before;

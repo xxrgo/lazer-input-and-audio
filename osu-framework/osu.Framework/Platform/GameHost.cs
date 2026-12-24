@@ -461,9 +461,14 @@ namespace osu.Framework.Platform
 
         private ulong frameCount;
 
+        private bool independentUpdate;
+
         protected virtual void UpdateFrame()
         {
             if (Root == null) return;
+
+            if (independentUpdate != Latency.LatencyLab.Has(Latency.LatencyMode.IndependentUpdate))
+                executionMode.TriggerChange();
 
             frameCount++;
 
@@ -560,6 +565,8 @@ namespace osu.Framework.Platform
                 Renderer.PopDepthInfo();
 
                 Renderer.FinishFrame();
+
+                Latency.LatencyLab.Current?.Statistics?.SubmitFrame(Stopwatch.GetTimestamp());
 
                 using (drawMonitor.BeginCollecting(PerformanceCollectionType.SwapBuffer))
                     Swap();
@@ -1250,7 +1257,10 @@ namespace osu.Framework.Platform
             executionMode = Config.GetBindable<ExecutionMode>(FrameworkSetting.ExecutionMode);
             executionMode.BindValueChanged(e =>
             {
-                threadRunner.ExecutionMode = e.NewValue;
+                // The ruleset and all Drawable state remain owned by the update thread.
+                // Keep them off the render/present thread without rewriting saved settings.
+                independentUpdate = Latency.LatencyLab.Has(Latency.LatencyMode.IndependentUpdate);
+                threadRunner.ExecutionMode = independentUpdate ? ExecutionMode.MultiThreaded : e.NewValue;
                 updateFrameSyncMode();
             }, true);
 
@@ -1387,7 +1397,8 @@ namespace osu.Framework.Platform
             }
 
             MaximumDrawHz = drawLimiter;
-            MaximumUpdateHz = executionMode.Value == ExecutionMode.SingleThread ? drawLimiter : updateLimiter;
+            MaximumUpdateHz = executionMode.Value == ExecutionMode.SingleThread && !Latency.LatencyLab.Has(Latency.LatencyMode.IndependentUpdate)
+                ? drawLimiter : updateLimiter;
         }
 
         private void setVSyncMode()

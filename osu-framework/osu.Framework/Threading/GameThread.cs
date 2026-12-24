@@ -171,7 +171,12 @@ namespace osu.Framework.Threading
             OnNewFrame = onNewFrame;
 
             Name = name;
-            Clock = new ThrottledFrameClock();
+            Clock = new ThrottledFrameClock
+            {
+                IsPresentationThread = this is DrawThread,
+                IsGameplayThread = this is UpdateThread,
+                IsAudioThread = this is AudioThread
+            };
             if (monitorPerformance)
                 Monitor = new PerformanceMonitor(this, StatisticsCounters);
 
