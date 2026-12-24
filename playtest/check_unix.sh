@@ -34,6 +34,23 @@ printf '"%s"\n' "osu!/2026.1223.1-lazer" "runtimepack.Microsoft.NETCore.App.Runt
     ppy.osu.Game.Resources/2026.1222.0 ppy.osu.Framework/2026.1222.0 > "$source/osu!.deps.json"
 reject
 [[ ! -e "$bin" ]]
+
+# A syntactically valid name must stay inside the selected installation.
+cp "$root/dependencies.txt" "$scratch/manifest"
+mkdir "$scratch/outside"
+printf 'fixture\n' > "$scratch/outside/example.dll"
+ln -s "$scratch/outside/example.dll" "$source/linked.dll"
+ln -s "$scratch/outside" "$source/linked"
+for unsafe in 'linked.dll' 'linked/example.dll' '../outside/example.dll'; do
+    printf '%s\n' "$unsafe" > "$root/dependencies.txt"
+    reject
+done
+cp "$scratch/outside/example.dll" "$source/example.dll"
+printf 'example.dll\nexample.dll\n' > "$root/dependencies.txt"
+reject
+[[ ! -e "$bin" ]]
+cp "$scratch/manifest" "$root/dependencies.txt"
+
 while IFS= read -r name; do
     if [[ "$name" == */* ]]; then mkdir -p "$source/${name%/*}"; fi
     ln "$publish/$name" "$source/$name"

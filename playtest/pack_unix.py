@@ -23,6 +23,9 @@ CLIENT = (
 
 
 def package(rid, publish, destination):
+    runtime_config = json.loads((publish / "InputAudio.runtimeconfig.json").read_text(encoding="utf-8-sig"))
+    if runtime_config["runtimeOptions"]["configProperties"].get("InputAudio.ManualUpdates") is not True:
+        raise ValueError("Expected the manually updated playtest profile")
     deps = json.loads((publish / "InputAudio.deps.json").read_text(encoding="utf-8-sig"))
     header = (publish / "InputAudio").read_bytes()[:20]
     if not header.startswith(HOSTS[rid]) or (rid == "linux-x64" and header[18:20] != b"\x3e\x00"):

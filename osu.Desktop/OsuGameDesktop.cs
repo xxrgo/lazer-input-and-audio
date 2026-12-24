@@ -104,7 +104,11 @@ namespace osu.Desktop
                 return key?.OpenSubKey(WindowsAssociationManager.SHELL_OPEN_COMMAND)?.GetValue(string.Empty)?.ToString()?.Split('"')[1].Replace("osu!.exe", "");
         }
 
-        public static bool IsPackageManaged => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OSU_EXTERNAL_UPDATE_PROVIDER"));
+        // Portable playtests are updated by extracting a fresh package. They must
+        // never run the installed client's updater or file association hooks.
+        public static bool IsPackageManaged =>
+            (AppContext.TryGetSwitch("InputAudio.ManualUpdates", out bool manual) && manual) ||
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OSU_EXTERNAL_UPDATE_PROVIDER"));
 
         protected override UpdateManager CreateUpdateManager()
         {
