@@ -7,19 +7,17 @@ namespace osu.Framework.Audio.Sample
 {
     internal sealed class SampleBass : Sample
     {
-        public int SampleId => factory.SampleId;
+        public override bool IsLoaded => Factory.IsLoaded;
 
-        public override bool IsLoaded => factory.IsLoaded;
+        public override double Length => Factory.Length;
 
-        public override double Length => factory.Length;
-
-        private readonly SampleBassFactory factory;
+        internal readonly SampleBassFactory Factory;
         private readonly BassAudioMixer mixer;
 
         internal SampleBass(SampleBassFactory factory, BassAudioMixer mixer)
             : base(factory.Name)
         {
-            this.factory = factory;
+            Factory = factory;
             this.mixer = mixer;
 
             PlaybackConcurrency.BindTo(factory.PlaybackConcurrency);

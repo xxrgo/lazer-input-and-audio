@@ -7,6 +7,7 @@ using ManagedBass;
 using osu.Framework.Allocation;
 using osu.Framework.Audio.Mixing.Bass;
 using osu.Framework.Bindables;
+using osu.Framework.Latency;
 using osu.Framework.Platform;
 
 namespace osu.Framework.Audio.Sample
@@ -46,8 +47,8 @@ namespace osu.Framework.Audio.Sample
 
             EnqueueAction(loadSample);
 
-            if (Latency.LatencyLab.Has(Latency.LatencyMode.ImmediateSamples))
-                Latency.SampleTiming.Wake.Set();
+            if (LatencyLab.Has(LatencyMode.ImmediateSamples))
+                SampleTiming.Wake.Set();
 
             PlaybackConcurrency.BindValueChanged(updatePlaybackConcurrency);
         }
@@ -68,6 +69,8 @@ namespace osu.Framework.Audio.Sample
 
         internal override void UpdateDevice(int deviceIndex)
         {
+            freePreparedStream();
+
             // The sample may not have already loaded if a device wasn't present in a previous load attempt.
             if (!IsLoaded)
                 loadSample();
@@ -100,6 +103,52 @@ namespace osu.Framework.Audio.Sample
             memoryLease = NativeMemoryTracker.AddMemory(this, dataLength);
         }
 
+        // All accesses are on the audio thread. Pool entries for a common hitsound
+        // share one spare decoder, never a playing channel or its adjustments.
+        internal int PreparedStream { get; private set; }
+
+        internal void PrepareChannel() => EnqueueAction(() =>
+        {
+            if (IsLoaded && PreparedStream == 0 && LatencyLab.Has(LatencyMode.PreloadSamples))
+                PreparedStream = createStream();
+        });
+
+        protected override void UpdateState()
+        {
+            base.UpdateState();
+
+            // A skin's sample store can outlive a play and its selected profile.
+            if (PreparedStream != 0 && !LatencyLab.Has(LatencyMode.PreloadSamples))
+                freePreparedStream();
+        }
+
+        internal int TakeStream()
+        {
+            Debug.Assert(CanPerformInline);
+            int stream = PreparedStream;
+            PreparedStream = 0;
+            return stream != 0 ? stream : createStream();
+        }
+
+        private int createStream()
+        {
+            BassFlags flags = BassFlags.SampleChannelStream | BassFlags.Decode;
+
+            // Keep the Windows workaround for https://github.com/ppy/osu/issues/18652.
+            if (RuntimeInfo.OS != RuntimeInfo.Platform.Windows)
+                flags |= BassFlags.AsyncFile;
+
+            return Bass.SampleGetChannel(SampleId, flags);
+        }
+
+        private void freePreparedStream()
+        {
+            if (PreparedStream != 0)
+                Bass.StreamFree(PreparedStream);
+
+            PreparedStream = 0;
+        }
+
         public Sample CreateSample() => new SampleBass(this, mixer) { OnPlay = onPlay };
 
         private void onPlay(Sample sample)
@@ -119,6 +168,7 @@ namespace osu.Framework.Audio.Sample
 
             if (IsLoaded)
             {
+                freePreparedStream();
                 Bass.SampleFree(SampleId);
                 memoryLease?.Dispose();
             }

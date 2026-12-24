@@ -89,6 +89,7 @@ namespace osu.Game.Skinning
                 if (samples == value)
                     return;
 
+                OnSamplesChanging();
                 samples = value;
 
                 if (LoadState >= LoadState.Ready)
@@ -97,6 +98,32 @@ namespace osu.Game.Skinning
         }
 
         public void ClearSamples() => Samples = Array.Empty<ISampleInfo>();
+
+        internal virtual void OnSamplesChanging()
+        {
+        }
+
+        internal bool CanSchedule
+        {
+            get
+            {
+                bool audible = false;
+                foreach (var layer in samplesContainer)
+                {
+                    if (layer.AggregateVolume.Value <= 0 || layer.Sample == null)
+                        continue;
+
+                    // The normal play path stops the previous channel first. Don't
+                    // shorten a still-playing voice when its pool entry is reused.
+                    if (!layer.Sample.CanSchedule || (layer.Playing && layer.Sample.Length > 0))
+                        return false;
+
+                    audible = true;
+                }
+
+                return audible;
+            }
+        }
 
         private bool looping;
 

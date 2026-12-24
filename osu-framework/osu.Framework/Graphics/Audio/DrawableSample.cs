@@ -32,6 +32,20 @@ namespace osu.Framework.Graphics.Audio
             PlaybackConcurrency.BindTo(sample.PlaybackConcurrency);
         }
 
+        /// <summary>
+        /// Prepare a decoder for the next playback without starting it or reserving a voice.
+        /// </summary>
+        public void PrepareChannel()
+        {
+            if (sample is SampleBass bass)
+                bass.Factory.PrepareChannel();
+        }
+
+        /// <summary>
+        /// Whether this sample can honour a mixer start time or is an intentionally silent layer.
+        /// </summary>
+        public bool CanSchedule => sample is SampleBass { IsLoaded: true } or SampleVirtual;
+
         public SampleChannel Play()
         {
             var channel = GetChannel();

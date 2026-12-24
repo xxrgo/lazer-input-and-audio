@@ -261,6 +261,15 @@ namespace osu.Framework.Audio
             base.Dispose(disposing);
         }
 
+        protected override void UpdateChildren()
+        {
+            // TrackMixer is registered first. Service queued sample starts and
+            // stops before spending this update on optional rate/pitch read-ahead.
+            base.UpdateChildren();
+            if (TrackMixer is BassAudioMixer trackMixer)
+                trackMixer.RefillPreparedMusic();
+        }
+
         private static int userMixerID;
 
         /// <summary>

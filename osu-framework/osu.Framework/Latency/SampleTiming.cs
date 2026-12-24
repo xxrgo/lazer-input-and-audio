@@ -17,10 +17,10 @@ namespace osu.Framework.Latency
 
         public static bool CanSchedule => LatencyLab.Has(LatencyMode.ScheduledSamples) && OutputTimeline.Device?.Snapshot.Ready == true;
 
-        public static void Schedule(double remainingMs, Action play)
+        public static void Schedule(double remainingMs, Action play, long? sampledAt = null)
         {
             long previous = target;
-            target = Stopwatch.GetTimestamp() + (long)Math.Round(remainingMs * Stopwatch.Frequency / 1000);
+            target = (sampledAt ?? Stopwatch.GetTimestamp()) + (long)Math.Round(remainingMs * Stopwatch.Frequency / 1000);
             try
             {
                 play();
@@ -33,7 +33,10 @@ namespace osu.Framework.Latency
 
         internal static double DelayMs(long deadline, OutputBlock last)
         {
-            if (deadline == 0 || !last.Ready) return 0;
+            if (deadline == 0) return 0;
+            if (!last.Ready)
+                return Math.Max(0, (deadline - Stopwatch.GetTimestamp()) * (1000.0 / Stopwatch.Frequency));
+
             // The next block begins after the last written block plus the padding
             // ahead of its first frame. Express the remaining interval in mixer frames.
             double afterStart = (deadline - last.StartTicks) * (1000.0 / Stopwatch.Frequency);

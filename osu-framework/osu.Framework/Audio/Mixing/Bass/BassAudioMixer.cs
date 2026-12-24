@@ -280,18 +280,11 @@ namespace osu.Framework.Audio.Mixing.Bass
 
         protected override void UpdateState()
         {
-            bool playingMusic = false;
             for (int i = 0; i < activeChannels.Count; i++)
             {
                 var channel = activeChannels[i];
                 if (channel.IsActive)
-                {
-                    // A track stays in this list while paused. Rendering a non-stop
-                    // mixer then would place silence in front of the resume.
-                    if (!playingMusic && preparedMusic != null)
-                        playingMusic = ChannelIsActive(channel) is PlaybackState.Playing or PlaybackState.Stalled;
                     continue;
-                }
 
                 activeChannels.RemoveAt(i--);
                 removeChannelFromBassMix(channel);
@@ -299,10 +292,23 @@ namespace osu.Framework.Audio.Mixing.Bass
 
             FrameStatistics.Add(StatisticsCounterType.MixChannels, activeChannels.Count);
 
-            if (playingMusic)
-                prepareMusic();
-
             base.UpdateState();
+        }
+
+        internal void RefillPreparedMusic()
+        {
+            if (preparedMusic == null) return;
+
+            // A paused track stays in the mixer. Filling it then would place
+            // silence in front of the resume.
+            foreach (var channel in activeChannels)
+            {
+                if (!channel.IsActive || ChannelIsActive(channel) is not (PlaybackState.Playing or PlaybackState.Stalled))
+                    continue;
+
+                prepareMusic();
+                break;
+            }
         }
 
         private void prepareMusic()

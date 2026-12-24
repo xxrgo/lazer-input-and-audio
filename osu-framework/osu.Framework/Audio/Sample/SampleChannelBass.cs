@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Diagnostics;
 using ManagedBass;
 using osu.Framework.Audio.Callbacks;
 using osu.Framework.Audio.Mixing.Bass;
@@ -48,6 +49,7 @@ namespace osu.Framework.Audio.Sample
         /// Whether the playback start has been enqueued.
         /// </summary>
         private volatile bool enqueuedPlaybackStart;
+        private long deferredStart;
 
         public override bool Looping
         {
@@ -81,7 +83,7 @@ namespace osu.Framework.Audio.Sample
                 FrequencyChangedFromZero = () =>
                 {
                     // Only unpause if the channel has been played by the user.
-                    if (userRequestedPlay)
+                    if (userRequestedPlay && deferredStart == 0)
                         playInternal();
                 },
             };
@@ -91,6 +93,14 @@ namespace osu.Framework.Audio.Sample
 
         protected override void UpdateState()
         {
+            if (deferredStart != 0 && Stopwatch.GetTimestamp() >= deferredStart)
+            {
+                deferredStart = 0;
+                if (userRequestedPlay)
+                    playInternal();
+                enqueuedPlaybackStart = false;
+            }
+
             if (hasChannel)
             {
                 switch (bassMixer.ChannelIsActive(this))
@@ -137,6 +147,24 @@ namespace osu.Framework.Audio.Sample
             long ticks = play?.Statistics == null ? 0 : play.EventTicks;
             EnqueueAction(() =>
             {
+                if (target != 0)
+                {
+                    // A seek or pause may have cancelled this start while queued.
+                    if (!userRequestedPlay)
+                    {
+                        enqueuedPlaybackStart = false;
+                        return;
+                    }
+
+                    // A device change can invalidate the measurement between update
+                    // and audio threads. Never turn a future request into a live hit.
+                    if (OutputTimeline.Device?.Snapshot.Ready != true && Stopwatch.GetTimestamp() < target)
+                    {
+                        deferredStart = target;
+                        return;
+                    }
+                }
+
                 if (ticks > 0 && target == 0 && hasChannel && firstMix == null)
                 {
                     var statistics = play!.Statistics!;
@@ -162,6 +190,12 @@ namespace osu.Framework.Audio.Sample
 
             EnqueueAction(() =>
             {
+                if (deferredStart != 0)
+                {
+                    deferredStart = 0;
+                    enqueuedPlaybackStart = false;
+                }
+
                 stopInternal();
                 playing = false;
             });
@@ -219,15 +253,7 @@ namespace osu.Framework.Audio.Sample
             if (hasChannel)
                 return;
 
-            BassFlags flags = BassFlags.SampleChannelStream | BassFlags.Decode;
-
-            // While this shouldn't cause issues, we've had a small subset of users reporting issues on windows.
-            // To keep things working let's only apply to other platforms until we know more.
-            // See https://github.com/ppy/osu/issues/18652.
-            if (RuntimeInfo.OS != RuntimeInfo.Platform.Windows)
-                flags |= BassFlags.AsyncFile;
-
-            channel = Bass.SampleGetChannel(sample.SampleId, flags);
+            channel = sample.Factory.TakeStream();
 
             if (!hasChannel)
                 return;

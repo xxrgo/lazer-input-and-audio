@@ -12,6 +12,7 @@ using osu.Framework.Bindables;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Audio;
 using osu.Framework.Graphics.Containers;
+using osu.Framework.Latency;
 using osu.Game.Audio;
 
 namespace osu.Game.Skinning
@@ -80,6 +81,18 @@ namespace osu.Game.Skinning
         /// </summary>
         private bool wasPlaying;
 
+        protected override void PrepareForUse()
+        {
+            base.PrepareForUse();
+            prepareHitsound();
+        }
+
+        private void prepareHitsound()
+        {
+            if (IsInPool && sampleInfo is HitSampleInfo && LatencyLab.Has(LatencyMode.PreloadSamples))
+                Sample?.PrepareChannel();
+        }
+
         private void clearPreviousSamples()
         {
             // only run if the samples aren't already cleared.
@@ -105,6 +118,9 @@ namespace osu.Game.Skinning
                 return;
 
             sampleContainer.Add(Sample = new DrawableSample(sample));
+
+            if (IsInUse)
+                prepareHitsound();
 
             // Start playback internally for the new sample if the previous one was playing beforehand.
             if (wasPlaying && Looping)

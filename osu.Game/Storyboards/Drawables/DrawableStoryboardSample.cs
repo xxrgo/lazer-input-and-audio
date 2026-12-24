@@ -1,7 +1,6 @@
 ﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using osu.Framework.Allocation;
@@ -20,8 +19,6 @@ namespace osu.Game.Storyboards.Drawables
         private const double allowable_late_start = 100;
 
         private readonly StoryboardSampleInfo sampleInfo;
-        private bool scheduled;
-        private double scheduledRate;
         private double prepareAt => sampleInfo.StartTime - (LatencyLab.Has(LatencyMode.ScheduledSamples) ? 250 : 0);
 
         public override bool RemoveWhenNotAlive => false;
@@ -72,26 +69,9 @@ namespace osu.Game.Storyboards.Drawables
             // Check if we've yet to pass the sample start time.
             if (Time.Current < sampleInfo.StartTime)
             {
-                if (SampleTiming.CanSchedule && Clock.IsRunning && Clock.Rate > 0 && Time.Elapsed >= 0 &&
-                    OutputTimeline.Device?.Snapshot is { Ready: true } block)
-                {
-                    double remaining = (sampleInfo.StartTime - Time.Current) / Clock.Rate;
-                    double lead = Math.Clamp(block.PaddingMs + block.BlockMs * 2 + 4, 8, 80);
-                    if (remaining <= lead)
-                    {
-                        if (scheduled && RequestedPlaying && scheduledRate == Clock.Rate)
-                            return;
+                if (SampleTiming.CanSchedule && TryScheduleSample(sampleInfo.StartTime))
+                    return;
 
-                        if (RequestedPlaying)
-                            Stop();
-                        scheduledRate = Clock.Rate;
-                        SampleTiming.Schedule(remaining, Play);
-                        scheduled = true;
-                        return;
-                    }
-                }
-
-                scheduled = false;
                 Stop();
 
                 // Playback has stopped, but if the user fast-forwards to a point after the start time of the sample then
@@ -101,6 +81,8 @@ namespace osu.Game.Storyboards.Drawables
 
                 return;
             }
+
+            ConsumeScheduledSample();
 
             // Ensure that we've elapsed from a point before the sample's start time before playing.
             if (Time.Current - Time.Elapsed <= sampleInfo.StartTime)

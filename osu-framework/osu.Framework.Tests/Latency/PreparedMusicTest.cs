@@ -14,8 +14,11 @@ namespace osu.Framework.Tests.Latency
     [NonParallelizable]
     public class PreparedMusicTest
     {
-        [Test]
-        public void KnownSamplesAreSeparatedBy75MillisecondsInsideTenMillisecondBlocks()
+        [TestCase(0.5, 7200)]
+        [TestCase(1, 3600)]
+        [TestCase(1.5, 2400)]
+        [TestCase(2, 1800)]
+        public void KnownSamplesKeep75MapMillisecondsInsideTenMillisecondBlocks(double rate, int expectedFrames)
         {
             using var noSound = new BassTestComponents();
             noSound.RunOnAudioThread(() =>
@@ -30,8 +33,12 @@ namespace osu.Framework.Tests.Latency
                     byte[] reference = new byte[blockBytes * 2];
                     Array.Fill(reference, (byte)64, 0, 4);
                     var clock = new OutputBlock(100, 10, 10, true);
-                    long ticks(double ms) => 100 + (long)Math.Round(ms / 1000 * System.Diagnostics.Stopwatch.Frequency);
-                    long delay(double ms) => Bass.ChannelSeconds2Bytes(output, SampleTiming.DelayMs(ticks(ms), clock) / 1000);
+                    long delay(double ms)
+                    {
+                        long deadline = 0;
+                        SampleTiming.Schedule(ms, () => deadline = SampleTiming.Target, clock.StartTicks);
+                        return Bass.ChannelSeconds2Bytes(output, SampleTiming.DelayMs(deadline, clock) / 1000);
+                    }
                     Assert.That(delay(5), Is.Zero);
                     Assert.That(delay(25), Is.EqualTo(240 * 4));
 
@@ -39,12 +46,12 @@ namespace osu.Framework.Tests.Latency
                     Assert.That(Bass.StreamPutData(second, reference, reference.Length), Is.GreaterThan(0));
                     var flags = BassFlags.MixerChanPause | BassFlags.MixerChanNoRampin;
                     Assert.That(BassMix.MixerAddChannel(output, first, flags, delay(25), 0), Is.True);
-                    Assert.That(BassMix.MixerAddChannel(output, second, flags, delay(100), 0), Is.True);
+                    Assert.That(BassMix.MixerAddChannel(output, second, flags, delay(25 + 75 / rate), 0), Is.True);
                     BassMix.ChannelRemoveFlag(first, BassFlags.MixerChanPause);
                     BassMix.ChannelRemoveFlag(second, BassFlags.MixerChanPause);
                     var sink = new byte[blockBytes];
                     var hits = new System.Collections.Generic.List<int>();
-                    for (int i = 0; i < 10; i++)
+                    for (int i = 0; i < 18; i++)
                     {
                         Assert.That(Bass.ChannelGetData(output, sink, sink.Length), Is.EqualTo(sink.Length));
                         for (int j = 0; j < 480; j++)
@@ -54,12 +61,52 @@ namespace osu.Framework.Tests.Latency
                         }
                     }
 
-                    Assert.That(hits, Is.EqualTo(new[] { 240, 3840 }));
+                    Assert.That(hits, Is.EqualTo(new[] { 240, 240 + expectedFrames }));
                 }
                 finally
                 {
                     Bass.StreamFree(first);
                     Bass.StreamFree(second);
+                    Bass.StreamFree(output);
+                }
+            });
+        }
+
+        [Test]
+        public void LiveVoiceBypassesPreparedMusic()
+        {
+            using var noSound = new BassTestComponents();
+            noSound.RunOnAudioThread(() =>
+            {
+                const int rate = 48000;
+                const int bytesPerMs = rate / 1000 * 4;
+                var flags = BassFlags.Decode | BassFlags.MixerNonStop;
+                int music = BassMix.CreateMixerStream(rate, 2, flags | BassFlags.MixerPositionEx);
+                int output = BassMix.CreateMixerStream(rate, 2, flags);
+                int samples = BassMix.CreateMixerStream(rate, 2, flags);
+                int voice = Bass.CreateStream(rate, 2, BassFlags.Decode, StreamProcedureType.Push);
+                try
+                {
+                    using var queue = PreparedMusic.Create(music, output, rate);
+                    Assert.That(queue, Is.Not.Null);
+                    Assert.That(queue!.Fill(30), Is.True);
+                    Assert.That(queue.QueuedBytes, Is.EqualTo(30 * bytesPerMs));
+                    Assert.That(BassMix.MixerAddChannel(output, samples, BassFlags.MixerChanNoRampin), Is.True);
+                    var silent = new byte[bytesPerMs * 10];
+                    Assert.That(Bass.StreamPutData(voice, silent, silent.Length), Is.EqualTo(silent.Length));
+                    Assert.That(BassMix.MixerAddChannel(samples, voice, BassFlags.MixerChanNoRampin), Is.True);
+
+                    // The first millisecond pulled from the output consumes the
+                    // live voice alongside music which was already queued.
+                    Assert.That(Bass.ChannelGetData(output, silent, bytesPerMs), Is.EqualTo(bytesPerMs));
+                    Assert.That(BassMix.ChannelGetPosition(voice), Is.EqualTo(bytesPerMs).Within(4));
+                    Assert.That(queue.QueuedBytes, Is.EqualTo(29 * bytesPerMs));
+                }
+                finally
+                {
+                    Bass.StreamFree(voice);
+                    Bass.StreamFree(samples);
+                    Bass.StreamFree(music);
                     Bass.StreamFree(output);
                 }
             });
