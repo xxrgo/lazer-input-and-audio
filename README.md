@@ -1,3 +1,20 @@
+# Input and audio playtest
+
+An unofficial Windows x64 fork of [lazer 2026.1223.1](https://github.com/ppy/osu/releases/tag/2026.1223.1-lazer). It uses your existing maps, skins and settings.
+
+[Download the Windows ZIP](https://github.com/xxrgo/lazer-input-and-audio/releases/download/playtest-1/InputAudio-win-x64.zip) · [Setup](PLAYTEST.md) · [Review the changes](https://github.com/xxrgo/lazer-input-and-audio/compare/a5b90d20b69ea20dbb64e8d363215fe8166bccd7...master)
+
+Close lazer, extract the ZIP into a new folder and run `Prepare.cmd` once. It copies the required libraries from your installed game. Run `InputAudio.exe` and open **Settings → Input and audio**. The 20 switches work independently. A and B save two setups so you can compare them between plays.
+
+### Building from source
+
+With the .NET 10 SDK, run `dotnet build osu.Desktop/osu.Desktop.csproj -c Release`. The [framework](osu-framework/osu.Framework) is included. The [first fork commit](https://github.com/xxrgo/lazer-input-and-audio/commit/a5b90d20b69ea20dbb64e8d363215fe8166bccd7) brings in the unmodified [2026.1222.0 runtime](https://github.com/ppy/osu-framework/tree/5b63f685ccf45aaecb2bbd89d49f702ac2ffe022/osu.Framework). The timing changes start in the next commit.
+
+On Windows, [Pack.ps1](playtest/Pack.ps1) builds the ZIP. The [setup script](playtest/Prepare.cmd) reads the local installation because some [game resources](https://github.com/ppy/osu-resources#licence) have separate distribution terms.
+
+<details>
+<summary>Original upstream README</summary>
+
 <p align="center">
   <img width="500" alt="osu! logo" src="assets/lazer.png">
 </p>
@@ -145,3 +162,5 @@ Our team believes in **human contributions**. Any contribution – be it an issu
 Please note that this *does not cover* the usage of the "osu!" or "ppy" branding in any software, resources, advertising or promotion, as this is protected by trademark law.
 
 Please also note that game resources are covered by a separate licence. Please see the [ppy/osu-resources](https://github.com/ppy/osu-resources) repository for clarifications.
+
+</details>

@@ -1,7 +1,9 @@
-# Input and audio
+# Input and audio playtest
 
-Close lazer and run this build from its own folder. Release builds use your usual maps, skins and settings.
+Close lazer 2026.1223.1 and extract the Windows x64 ZIP into a new folder. Run Prepare.cmd once. It copies the libraries and resources it needs from your installed game. For a custom install, drag the folder containing osu!.exe onto Prepare.cmd.
 
-Open **Settings → Input and audio**. Every feature has its own switch. **A** and **B** are two saved setups. A starts with lazer’s defaults. B changes input tracking and song timing.
+Run InputAudio.exe. It uses your usual maps, skins and settings. Changes to shared settings carry over to your regular client.
 
-To check one thing, copy A to B and change just that switch in B. For cursor lag, try **Draw the latest cursor position**. For missed flicks, try **Match taps to cursor position**. Keep your offset and frame cap the same.
+Open Settings → Input and audio. A starts with the usual timing. Select B for the input and song clock changes. You can change every switch in either column between plays.
+
+To try one change, copy A to B and flip just that switch in B. Try “Draw the latest cursor position” for cursor lag or “Match taps to cursor position” for missed flicks.
