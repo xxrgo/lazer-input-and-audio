@@ -6,7 +6,7 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 root=$(cd "$(dirname "$0")" && pwd -P)
 [[ -d "$root/client" && ! -L "$root/client" && -s "$root/dependencies.txt" && ! -L "$root/dependencies.txt" ]] ||
     fail "Extract the complete archive into a fresh folder."
-for marker in framework.ini storage.ini osu!.deps.json; do
+for marker in framework.ini storage.ini game.ini client.realm osu!.deps.json; do
     [[ ! -e "$root/$marker" && ! -e "$root/client/$marker" ]] || fail "Choose a folder outside the game installation and data."
 done
 for file in "$root/client/"*; do

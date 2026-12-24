@@ -56,6 +56,15 @@ while IFS= read -r name; do
     ln "$publish/$name" "$source/$name"
 done < "$root/dependencies.txt"
 
+# A complete installation must still be rejected inside an existing data folder.
+for marker in storage.ini game.ini client.realm; do
+    printf 'existing data\n' > "$root/$marker"
+    reject
+    grep -Fq 'outside the game installation and data' "$scratch/check.log"
+    [[ ! -e "$bin" && "$(cat "$root/$marker")" == 'existing data' ]]
+    mv "$root/$marker" "$scratch/$marker"
+done
+
 bash "$root/Prepare.sh" "$base"
 [[ -x "$bin/InputAudio" ]]
 cmp "$bin/InputAudio.dll" "$publish/InputAudio.dll"

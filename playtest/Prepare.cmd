@@ -7,7 +7,11 @@ if not "%~1"=="" set "source=%~f1"
 if not exist "InputAudio.exe" goto location
 if not exist "dependencies.txt" goto location
 if exist "osu!.exe" goto location
+if exist "osu!.deps.json" goto location
 if exist "framework.ini" goto location
+if exist "storage.ini" goto location
+if exist "game.ini" goto location
+if exist "client.realm" goto location
 if not exist "%source%\osu!.deps.json" goto missing
 "%SystemRoot%\System32\findstr.exe" /L /C:"runtimepack.Microsoft.NETCore.App.Runtime.win-x64/10.0.16" "%source%\osu!.deps.json" >nul || goto version
 "%SystemRoot%\System32\findstr.exe" /L /C:"ppy.osu.Game.Resources/2026.1222.0" "%source%\osu!.deps.json" >nul || goto version
@@ -36,7 +40,7 @@ pause
 exit /b 0
 
 :location
-echo Extract the entire ZIP into a new folder outside your game installation.
+echo Extract the entire ZIP into a new folder outside your game installation and data.
 goto error
 :missing
 echo Couldn't find lazer. Drag the folder containing osu!.exe onto Prepare.cmd.
