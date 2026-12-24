@@ -3,9 +3,11 @@
 
 using System;
 using ManagedBass;
+using osu.Framework.Audio.Callbacks;
 using osu.Framework.Audio.Mixing.Bass;
 using osu.Framework.Audio.Track;
 using osu.Framework.Extensions.ObjectExtensions;
+using osu.Framework.Latency;
 
 namespace osu.Framework.Audio.Sample
 {
@@ -13,6 +15,7 @@ namespace osu.Framework.Audio.Sample
     {
         private readonly SampleBass sample;
         private volatile int channel;
+        private SyncCallback? firstMix;
 
         /// <summary>
         /// Whether the channel is currently playing.
@@ -129,13 +132,26 @@ namespace osu.Framework.Audio.Sample
             // Bring this channel alive, allowing it to receive updates.
             base.Play();
 
+            long target = SampleTiming.Target;
+            var play = LatencyLab.Current;
+            long ticks = play?.Statistics == null ? 0 : play.EventTicks;
             EnqueueAction(() =>
             {
-                if (playInternal())
+                if (ticks > 0 && target == 0 && hasChannel && firstMix == null)
+                {
+                    var statistics = play!.Statistics!;
+                    firstMix = new SyncCallback((_, _, _, _) => statistics.FirstMix(ticks));
+                    Bass.ChannelSetSync(channel, SyncFlags.Position | SyncFlags.Mixtime | SyncFlags.Onetime, 0, firstMix.Callback, firstMix.Handle);
+                }
+
+                if (playInternal(target))
                     playing = true;
 
                 enqueuedPlaybackStart = false;
             });
+
+            if (LatencyLab.Has(LatencyMode.ImmediateSamples) && (LatencyLab.Current != null || target != 0))
+                SampleTiming.Wake.Set();
         }
 
         public override void Stop()
@@ -163,7 +179,7 @@ namespace osu.Framework.Audio.Sample
             relativeFrequencyHandler.SetFrequency(AggregateFrequency.Value);
         }
 
-        private bool playInternal()
+        private bool playInternal(long startTicks = 0)
         {
             // Channel may have been freed via UpdateDevice().
             ensureChannel();
@@ -183,7 +199,7 @@ namespace osu.Framework.Audio.Sample
             if (relativeFrequencyHandler.IsFrequencyZero)
                 return true;
 
-            return bassMixer.ChannelPlay(this);
+            return bassMixer.ChannelPlay(this, startTicks: startTicks);
         }
 
         private void stopInternal()
@@ -246,6 +262,8 @@ namespace osu.Framework.Audio.Sample
                 channel = 0;
             }
 
+            firstMix?.Dispose();
+            firstMix = null;
             playing = false;
 
             base.Dispose(disposing);

@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using ManagedBass;
 using ManagedBass.Mix;
 using osu.Framework.Extensions.EnumExtensions;
+using osu.Framework.Latency;
 using osu.Framework.Statistics;
 
 namespace osu.Framework.Audio.Mixing.Bass
@@ -32,6 +33,7 @@ namespace osu.Framework.Audio.Mixing.Bass
         private readonly Dictionary<IEffectParameter, int> activeEffects = new Dictionary<IEffectParameter, int>();
 
         private const int frequency = 44100;
+        private PreparedMusic? preparedMusic;
 
         /// <summary>
         /// Creates a new <see cref="BassAudioMixer"/>.
@@ -111,13 +113,17 @@ namespace osu.Framework.Audio.Mixing.Bass
         /// If successful, <see langword="true"/> is returned, else <see langword="false"/> is returned.
         /// Use <see cref="ManagedBass.Bass.LastError"/> to get the error code.
         /// </returns>
-        public bool ChannelPlay(IBassAudioChannel channel, bool restart = false)
+        /// <param name="startTicks">Optional monotonic deadline for a known map sample.</param>
+        public bool ChannelPlay(IBassAudioChannel channel, bool restart = false, long startTicks = 0)
         {
             if (Handle == 0 || channel.Handle == 0)
                 return false;
 
-            AddChannelToBassMix(channel);
+            AddChannelToBassMix(channel, startTicks);
             BassMix.ChannelRemoveFlag(channel.Handle, BassFlags.MixerChanPause);
+
+            if (preparedMusic != null && preparedMusic.QueuedBytes == 0)
+                prepareMusic();
 
             return true;
         }
@@ -138,10 +144,15 @@ namespace osu.Framework.Audio.Mixing.Bass
         /// </returns>
         public bool ChannelPause(IBassAudioChannel channel, bool flushMixer = false)
         {
+            long consumed = flushMixer && preparedMusic != null ? preparedMusic.Position(channel.Handle) : -1;
             bool result = BassMix.ChannelAddFlag(channel.Handle, BassFlags.MixerChanPause);
 
             if (flushMixer)
+            {
                 flush();
+                if (consumed >= 0)
+                    BassMix.ChannelSetPosition(channel.Handle, consumed, PositionFlags.Bytes | PositionFlags.MixerReset);
+            }
 
             return result;
         }
@@ -175,7 +186,7 @@ namespace osu.Framework.Audio.Mixing.Bass
         /// If successful, the position is returned.
         /// </returns>
         public long ChannelGetPosition(IBassAudioChannel channel, PositionFlags mode = PositionFlags.Bytes)
-            => BassMix.ChannelGetPosition(channel.Handle, mode);
+            => preparedMusic != null && mode == PositionFlags.Bytes ? preparedMusic.Position(channel.Handle) : BassMix.ChannelGetPosition(channel.Handle, mode);
 
         /// <summary>
         /// Sets the playback position of a channel.
@@ -196,6 +207,7 @@ namespace osu.Framework.Audio.Mixing.Bass
             if (ChannelIsActive(channel) == PlaybackState.Stopped)
                 ChannelPause(channel, true);
 
+            preparedMusic?.Clear();
             return BassMix.ChannelSetPosition(channel.Handle, position, mode | PositionFlags.MixerReset);
         }
 
@@ -268,22 +280,53 @@ namespace osu.Framework.Audio.Mixing.Bass
 
         protected override void UpdateState()
         {
+            bool playingMusic = false;
             for (int i = 0; i < activeChannels.Count; i++)
             {
                 var channel = activeChannels[i];
                 if (channel.IsActive)
+                {
+                    // A track stays in this list while paused. Rendering a non-stop
+                    // mixer then would place silence in front of the resume.
+                    if (!playingMusic && preparedMusic != null)
+                        playingMusic = ChannelIsActive(channel) is PlaybackState.Playing or PlaybackState.Stalled;
                     continue;
+                }
 
                 activeChannels.RemoveAt(i--);
                 removeChannelFromBassMix(channel);
             }
 
             FrameStatistics.Add(StatisticsCounterType.MixChannels, activeChannels.Count);
+
+            if (playingMusic)
+                prepareMusic();
+
             base.UpdateState();
+        }
+
+        private void prepareMusic()
+        {
+            if (preparedMusic != null)
+            {
+                double block = OutputTimeline.Device?.Snapshot.BlockMs ?? 10;
+                if (!preparedMusic.Fill(Math.Clamp(block * 1.5 + 3, 8, 50)))
+                {
+                    // A device reset or unsupported stream must not leave music silent.
+                    preparedMusic.Dispose();
+                    preparedMusic = null;
+                    if (OutputTimeline.Device is { } timing)
+                        timing.PreparedMusic = false;
+                    if (manager?.GlobalMixerHandle.Value is int output)
+                        BassMix.MixerAddChannel(output, Handle, BassFlags.MixerChanBuffer | BassFlags.MixerChanNoRampin);
+                }
+            }
         }
 
         private void createMixer()
         {
+            preparedMusic?.Dispose();
+            preparedMusic = null;
             if (Handle != 0)
                 ManagedBass.Bass.StreamFree(Handle);
 
@@ -292,9 +335,10 @@ namespace osu.Framework.Audio.Mixing.Bass
             if (!ManagedBass.Bass.GetDeviceInfo(ManagedBass.Bass.CurrentDevice, out var deviceInfo) || !deviceInfo.IsInitialized)
                 return;
 
+            bool prepare = Identifier == nameof(AudioManager.TrackMixer) && LatencyLab.Has(LatencyMode.RatePreparation);
             Handle = manager?.GlobalMixerHandle.Value != null
                 // The decode flag here is super important to maintain the lowest latency audio output.
-                ? BassMix.CreateMixerStream(frequency, 2, BassFlags.MixerNonStop | BassFlags.Decode)
+                ? BassMix.CreateMixerStream(frequency, 2, BassFlags.MixerNonStop | BassFlags.Decode | (prepare ? BassFlags.MixerPositionEx : 0))
                 : BassMix.CreateMixerStream(frequency, 2, BassFlags.MixerNonStop);
 
             if (Handle == 0)
@@ -309,8 +353,17 @@ namespace osu.Framework.Audio.Mixing.Bass
             foreach (var channel in toAdd)
                 AddChannelToBassMix(channel);
 
-            if (manager?.GlobalMixerHandle.Value != null)
-                BassMix.MixerAddChannel(manager.GlobalMixerHandle.Value.Value, Handle, BassFlags.MixerChanBuffer | BassFlags.MixerChanNoRampin);
+            if (manager?.GlobalMixerHandle.Value is int output)
+            {
+                if (prepare)
+                {
+                    preparedMusic = PreparedMusic.Create(Handle, output, frequency);
+                    if (OutputTimeline.Device is { } timing)
+                        timing.PreparedMusic = preparedMusic != null;
+                }
+                if (preparedMusic == null)
+                    BassMix.MixerAddChannel(output, Handle, BassFlags.MixerChanBuffer | BassFlags.MixerChanNoRampin);
+            }
 
             ManagedBass.Bass.ChannelPlay(Handle);
         }
@@ -318,7 +371,7 @@ namespace osu.Framework.Audio.Mixing.Bass
         /// <summary>
         /// Adds a channel to the native BASS mix.
         /// </summary>
-        public void AddChannelToBassMix(IBassAudioChannel channel)
+        public void AddChannelToBassMix(IBassAudioChannel channel, long startTicks = 0)
         {
             // TODO: This fails and throws unobserved exceptions in github CI runs on macOS.
             // Needs further investigation at some point as something is definitely not right.
@@ -329,8 +382,16 @@ namespace osu.Framework.Audio.Mixing.Bass
             if (channel.MixerChannelPaused)
                 flags |= BassFlags.MixerChanPause;
 
-            if (BassMix.MixerAddChannel(Handle, channel.Handle, flags))
+            double delay = startTicks != 0 && OutputTimeline.Device is { } output
+                ? SampleTiming.DelayMs(startTicks, output.Snapshot) : 0;
+            long offset = delay > 0 ? ManagedBass.Bass.ChannelSeconds2Bytes(Handle, delay / 1000) : 0;
+            bool added = offset > 0
+                ? BassMix.MixerAddChannel(Handle, channel.Handle, flags, offset, 0)
+                : BassMix.MixerAddChannel(Handle, channel.Handle, flags);
+            if (added)
+            {
                 activeChannels.Add(channel);
+            }
         }
 
         /// <summary>
@@ -355,12 +416,15 @@ namespace osu.Framework.Audio.Mixing.Bass
         /// </remarks>
         private void flush()
         {
+            preparedMusic?.Clear();
             if (Handle != 0)
                 ManagedBass.Bass.ChannelSetPosition(Handle, 0);
         }
 
         protected override void Dispose(bool disposing)
         {
+            preparedMusic?.Dispose();
+            preparedMusic = null;
             base.Dispose(disposing);
 
             // Move all contained channels back to the default mixer.

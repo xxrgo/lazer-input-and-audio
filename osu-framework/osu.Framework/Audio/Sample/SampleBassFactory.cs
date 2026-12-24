@@ -46,6 +46,9 @@ namespace osu.Framework.Audio.Sample
 
             EnqueueAction(loadSample);
 
+            if (Latency.LatencyLab.Has(Latency.LatencyMode.ImmediateSamples))
+                Latency.SampleTiming.Wake.Set();
+
             PlaybackConcurrency.BindValueChanged(updatePlaybackConcurrency);
         }
 
