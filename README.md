@@ -2,7 +2,7 @@
 
 An unofficial Windows x64 fork of [lazer 2026.1223.1](https://github.com/ppy/osu/releases/tag/2026.1223.1-lazer). It uses your existing maps, skins and settings.
 
-[Download the Windows ZIP](https://github.com/xxrgo/lazer-input-and-audio/releases/latest/download/InputAudio-win-x64.zip) · [Setup](PLAYTEST.md) · [Review the changes](https://github.com/xxrgo/lazer-input-and-audio/compare/a5b90d20b69ea20dbb64e8d363215fe8166bccd7...master)
+[Download the Windows ZIP](https://github.com/xxrgo/lazer-input-and-audio/releases/latest/download/InputAudio-win-x64.zip) · [Setup](PLAYTEST.md) · [Feedback and bugs](https://github.com/xxrgo/lazer-input-and-audio/issues/new/choose) · [Review the changes](https://github.com/xxrgo/lazer-input-and-audio/compare/a5b90d20b69ea20dbb64e8d363215fe8166bccd7...master)
 
 Close lazer, extract the ZIP into a new folder and run `Prepare.cmd` once. It copies the required libraries from your installed game. Run `InputAudio.exe` and open **Settings → Input and audio**.
 

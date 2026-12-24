@@ -1,0 +1,20 @@
+name: Playtest feedback
+description: Tell us how aim, tapping or audio feels compared with stock lazer.
+body:
+  - type: textarea
+    id: feedback
+    attributes:
+      label: What did you notice?
+      description: What felt better, worse or the same? A map and timestamp can help.
+    validations:
+      required: true
+  - type: input
+    id: settings
+    attributes:
+      label: Which preset or switches did you try?
+      placeholder: Stock vs Draw the latest cursor position
+  - type: input
+    id: setup
+    attributes:
+      label: What setup did you use?
+      description: Include any relevant details, such as your tablet driver, mouse polling rate, frame cap or audio device.
