@@ -1,12 +1,18 @@
 # Input and audio playtest
 
-An unofficial Windows x64 fork of [lazer 2026.1223.1](https://github.com/ppy/osu/releases/tag/2026.1223.1-lazer). It uses your existing maps, skins and settings.
+An unofficial fork of [lazer 2026.1223.1](https://github.com/ppy/osu/releases/tag/2026.1223.1-lazer) for Windows x64, Linux x64 and macOS on Intel and Apple silicon. It uses your existing maps, skins and settings.
 
 [Download the Windows ZIP](https://github.com/xxrgo/lazer-input-and-audio/releases/latest/download/InputAudio-win-x64.zip) · [Setup](PLAYTEST.md) · [Feedback and bugs](https://github.com/xxrgo/lazer-input-and-audio/issues/new/choose) · [Review the changes](https://github.com/xxrgo/lazer-input-and-audio/compare/a5b90d20b69ea20dbb64e8d363215fe8166bccd7...master)
 
-Close lazer, extract the ZIP into a new folder and run `Prepare.cmd` once. It copies the required libraries from your installed game. Run `InputAudio.exe` and open **Settings → Input and audio**.
+For Linux and macOS, check the [release assets](https://github.com/xxrgo/lazer-input-and-audio/releases) for your architecture. Close lazer, extract the archive into a new folder and follow the [setup instructions](PLAYTEST.md) to copy the required libraries from your installed game.
 
-Choose **Input + song clock** for the same 11 changes as Playtest 2, or build your own mix from 25 switches. **A** uses stock timing. **B** restores the changes you picked.
+In **Settings → Input and audio**, choose **Input + song clock** for the same 11 changes as Playtest 2, or build your own mix. **A** uses stock timing. **B** restores the changes you picked.
+
+### New in Playtest 4
+
+- **Play hitsounds from the judgement thread** starts supported keyboard hitsounds during slow updates. Enable separate hit judgement and multithreaded mode first.
+- **Keep the clock steady across missing timestamps** bridges brief gaps when tracking playback by sample count.
+- **Reduce background work during play** skips idle overlays and redundant input and judgement work.
 
 ### New in Playtest 3
 
@@ -21,6 +27,8 @@ Choose **Input + song clock** for the same 11 changes as Playtest 2, or build yo
 With the .NET 10 SDK, run `dotnet build osu.Desktop/osu.Desktop.csproj -c Release`. The [framework](osu-framework/osu.Framework) is included. The [first fork commit](https://github.com/xxrgo/lazer-input-and-audio/commit/a5b90d20b69ea20dbb64e8d363215fe8166bccd7) brings in the unmodified [2026.1222.0 runtime](https://github.com/ppy/osu-framework/tree/5b63f685ccf45aaecb2bbd89d49f702ac2ffe022/osu.Framework). The timing changes start in the next commit.
 
 On Windows, [Pack.ps1](playtest/Pack.ps1) builds the ZIP. The [setup script](playtest/Prepare.cmd) reads the local installation because some [game resources](https://github.com/ppy/osu-resources#licence) have separate distribution terms.
+
+The [Linux and macOS workflow](.github/workflows/playtest.yml) runs manually on the public fork's `master` branch. Leave the draft tag empty to check the builds and read checksums in the run summary. To collect the three archives, save a release draft targeting the same commit, then run the workflow with its tag (for example `playtest-4`). It refuses to replace assets or publish the draft. Check all three jobs before publishing. The workflow uses standard GitHub-hosted runners and stores no Actions artifacts or caches.
 
 <details>
 <summary>Original upstream README</summary>

@@ -111,7 +111,7 @@ jobs:
   check-permissions:
     name: Check permissions
     runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.comment.body, '!diffcalc') }}
+    if: ${{ github.repository == 'ppy/osu' && (github.event_name == 'workflow_dispatch' || contains(github.event.comment.body, '!diffcalc')) }}
     steps:
       - name: Check permissions
         run: |

@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   sentry_release:
+    if: github.repository == 'ppy/osu'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

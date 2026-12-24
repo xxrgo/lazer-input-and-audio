@@ -34,6 +34,7 @@ defaults:
 
 jobs:
   generator:
+    if: github.repository == 'ppy/osu'
     name: Run
     runs-on: self-hosted
     timeout-minutes: 2880

@@ -8,6 +8,7 @@ on:
 
 jobs:
   notify_pending_production_deploy:
+    if: github.repository == 'ppy/osu'
     runs-on: ubuntu-latest
     steps:
       - name: Submit pending deployment notification
@@ -39,6 +40,7 @@ jobs:
             "${{ secrets.DISCORD_INFRA_WEBHOOK_URL }}"
 
   pack:
+    if: github.repository == 'ppy/osu'
     name: Pack
     runs-on: ubuntu-latest
     environment: production

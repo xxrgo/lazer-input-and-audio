@@ -1,0 +1,68 @@
+name: Build Linux and macOS playtests
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft_tag:
+        description: "Existing draft tag (e.g. playtest-4). Leave empty to verify builds without uploading."
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: playtest-desktop
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Keep this check at job level, before allocation. Use only standard public runners.
+    if: github.repository == 'xxrgo/lazer-input-and-audio' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/master'
+    name: ${{ matrix.rid }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    permissions:
+      contents: write # Required for the optional draft asset upload.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-x64, runner: ubuntu-24.04 }
+          - { rid: osx-x64, runner: macos-15-intel }
+          - { rid: osx-arm64, runner: macos-15 }
+    env:
+      RID: ${{ matrix.rid }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+          cache: false
+
+      - name: Publish and verify playtest
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish osu.Desktop/osu.Desktop.csproj -c Release -r "$RID" --self-contained true \
+            -p:PublishProfile=InputAudio -p:DebugType=none -p:DebugSymbols=false \
+            -p:ContinuousIntegrationBuild=true "-p:PathMap=$GITHUB_WORKSPACE/=/_/" -p:ProjectDir=/_/ \
+            --artifacts-path "$RUNNER_TEMP/build" -o "$RUNNER_TEMP/publish"
+          python3 playtest/pack_unix.py "$RID" "$RUNNER_TEMP/publish" "$RUNNER_TEMP"
+          bash playtest/check_unix.sh "$RID" "$RUNNER_TEMP/InputAudio-$RID.tar.gz" "$RUNNER_TEMP/publish"
+          echo "Verified \`InputAudio-$RID.tar.gz\` for \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          shasum -a 256 "$RUNNER_TEMP/InputAudio-$RID.tar.gz" | cut -d ' ' -f1 >> "$GITHUB_STEP_SUMMARY"
+
+      # No Actions artifacts, no cache or package registry. The default run uploads nothing.
+      - name: Attach to matching GitHub draft
+        if: inputs.draft_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_TAG: ${{ inputs.draft_tag }}
+        shell: bash
+        run: python3 playtest/upload_draft.py "$RUNNER_TEMP/InputAudio-$RID.tar.gz"

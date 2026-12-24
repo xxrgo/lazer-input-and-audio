@@ -5,7 +5,7 @@ Unofficial build by xxrgo. Based on osu! by ppy Pty Ltd and contributors.
 The game and framework changes cover input, rendering and audio timing.
 The game and framework MIT licences are included in this folder.
 
-The Windows host uses .NET by the .NET Foundation and contributors.
+The desktop host uses .NET by the .NET Foundation and contributors.
 Roboto and Roboto Condensed are by Google, under the Apache License 2.0.
 Font Awesome 5 Free is by Fonticons, Inc. The framework uses bitmap versions
 of the icons. Icons are CC BY 4.0, fonts are SIL OFL 1.1 and code is MIT.

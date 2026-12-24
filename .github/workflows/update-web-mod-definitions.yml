@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   update-mod-definitions:
+    if: github.repository == 'ppy/osu'
     name: Update osu-web mod definitions
     runs-on: ubuntu-latest
     steps:
