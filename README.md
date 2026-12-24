@@ -8,19 +8,47 @@ For Linux and macOS, check the [release assets](https://github.com/xxrgo/lazer-i
 
 In **Settings → Input and audio**, choose **Input + song clock** for 11 changes on Windows or seven on macOS and Linux. You can also build your own mix. **A** uses stock timing. **B** restores the changes you picked.
 
+**Release history** · [Playtest 4](#new-in-playtest-4) · [Playtest 3](#new-in-playtest-3) · [Playtest 2](#new-in-playtest-2) · [Timing benchmarks and test methods](https://gist.github.com/xxrgo/3bca596f8c1d41b2babc39c1041f58af)
+
 ### New in Playtest 4
 
-- **Play hitsounds from the judgement thread** starts supported keyboard hitsounds during slow updates. Enable separate hit judgement and multithreaded mode first.
+Playtest 4 adds Linux x64 and macOS builds for Intel and Apple silicon. Windows has 30 individual switches. The [setup guide](PLAYTEST.md) covers each platform.
+
+- **Play hitsounds from the judgement thread** lets the judgement thread request eligible keyboard hitsounds as soon as it grades a tap. Enable separate hit judgement and multithreaded mode first.
 - **Keep the clock steady across missing timestamps** bridges brief gaps when tracking playback by sample count.
 - **Reduce background work during play** skips idle overlays and redundant input and judgement work.
+- **Remove the 1,000 FPS limit during play** lets drawing and updates run uncapped during active play with **Frame limiter → Unlimited**. VSync, VRR, other limiters and the normal menu cap stay in place. GPU load and power consumption can increase.
+- **Use ASIO on Windows** lets you select your audio interface's ASIO driver, stereo output pair and buffer size.
+
+ASIO and uncapped gameplay are off by default and excluded from presets.
+
+#### Optional ASIO download for Windows x64
+
+**Only ASIO users need this download.** The playtest ZIP does not include BASSASIO. Standard audio works without it.
+
+Install your interface's ASIO driver and [download BASSASIO 1.4.3 from Un4seen](https://www.un4seen.com/bassasio.html). With the game closed, copy `x64/bassasio.dll` from the download into the folder containing `InputAudio.exe`. The DLL at the root of the download is 32-bit.
+
+Open **Settings → Input and audio → Use ASIO on Windows** and select your driver. ASIO can silence other apps. See [ASIO setup and troubleshooting](PLAYTEST.md#optional-asio-output-on-windows) for output pairs and buffer settings.
 
 ### New in Playtest 3
+
+[Playtest 3](https://github.com/xxrgo/lazer-input-and-audio/releases/tag/playtest-3) added five switches, bringing the Windows total to 25.
 
 - **Judge hits on a separate thread** processes supported osu! and osu!mania taps even during slow updates.
 - **Prioritise gameplay threads on Windows** asks Windows to prioritise the separate input and judgement threads during play.
 - **Preload hitsounds** prepares samples as notes appear.
 - **Time automatic hitsounds precisely** schedules predictable Autoplay and Cinema sounds within each audio block.
 - **Try exclusive audio on Windows** compares shared and exclusive WASAPI output with legacy audio off. This switch stays out of presets because even the comparison can silence other apps.
+
+### New in Playtest 2
+
+[Playtest 2](https://github.com/xxrgo/lazer-input-and-audio/releases/tag/playtest-2) gave each of the 20 original timing options its own checkbox. The **Input + song clock** preset selects 11 of them on Windows.
+
+- **Compare with stock** saves your choices as B when you switch to A. Switch back to B to try the same mix again.
+- Windows raw input keeps both mouse button changes when a release and another press arrive in one report.
+- The audio panel shows measured values only while it is collecting them.
+
+For missed flicks, try **Match taps to cursor position**. To compare how the cursor looks, try **Draw the latest cursor position** on its own. Keep the map, audio offset and frame cap the same between runs.
 
 ### Building from source
 
