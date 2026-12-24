@@ -8,7 +8,7 @@ using osu.Framework.Latency;
 using osu.Framework.Platform;
 using osu.Framework.Testing;
 using osu.Game.Configuration;
-using osu.Game.Graphics.UserInterface;
+using osu.Game.Graphics.UserInterfaceV2;
 using osu.Game.IO;
 using osu.Game.Overlays.Settings;
 using osu.Game.Overlays.Settings.Sections;
@@ -51,12 +51,11 @@ namespace osu.Game.Tests.NonVisual
         {
             using var config = new OsuConfigManager(storage);
             var profiles = new LatencyProfiles(config);
-            Assert.That(profiles.A, Is.EqualTo(LatencyMode.Stock));
-            Assert.That(profiles.B, Is.EqualTo(LatencyProfiles.Combined));
-            profiles.Choose(true);
+            Assert.That(profiles.Selected, Is.EqualTo(LatencyMode.Stock));
+            profiles.Compare();
             var player = new object();
             profiles.Enter(player);
-            profiles.Edit(true, LatencyMode.MusicClock);
+            profiles.Select(LatencyMode.MusicClock);
             Assert.That(LatencyLab.Mode, Is.EqualTo(LatencyProfiles.Combined));
             profiles.Leave(new object());
             Assert.That(LatencyLab.Mode, Is.EqualTo(LatencyProfiles.Combined));
@@ -87,8 +86,7 @@ namespace osu.Game.Tests.NonVisual
             {
                 var profiles = new LatencyProfiles(config);
                 Assert.That(profiles.Selected, Is.EqualTo(LatencyMode.Stock));
-                profiles.Edit(true, LatencyMode.EventOrder | LatencyMode.LateCursor);
-                profiles.Choose(true);
+                profiles.Select(LatencyMode.EventOrder | LatencyMode.LateCursor);
                 config.Save();
             }
 
@@ -103,38 +101,70 @@ namespace osu.Game.Tests.NonVisual
 
         [TestCase(false)]
         [TestCase(true)]
-        public void EverySwitchWorksOnItsOwnInEitherProfile(bool editB)
+        public void PreviousSetupsArePreserved(bool useB)
+        {
+            using var config = new OsuConfigManager(storage);
+            const LatencyMode a = LatencyMode.NativeInput | LatencyMode.EventTime;
+            const LatencyMode b = LatencyMode.NativeInput | LatencyMode.LateCursor;
+            config.SetValue(OsuSetting.InputTimingA, (int)a);
+            config.SetValue(OsuSetting.InputTimingB, (int)b);
+            config.SetValue(OsuSetting.UseInputTimingB, useB);
+
+            var choices = new LatencyProfiles(config);
+            Assert.That(choices.Selected, Is.EqualTo(useB ? b : a));
+            choices.Compare();
+            Assert.That(LatencyLab.Mode, Is.EqualTo(LatencyMode.Stock));
+            config.Save();
+
+            using var reloaded = new OsuConfigManager(storage);
+            var restored = new LatencyProfiles(reloaded);
+            Assert.That(restored.Selected, Is.EqualTo(LatencyMode.Stock));
+            restored.Compare();
+            Assert.That(restored.Selected, Is.EqualTo(useB ? b : a));
+            Assert.That(restored.Presets.Keys, Does.Contain(a));
+            Assert.That(restored.Presets.Keys, Does.Contain(b));
+        }
+
+        [Test]
+        public void EachCheckboxControlsOneFeature()
         {
             using var config = new OsuConfigManager(storage);
             var profiles = new LatencyProfiles(config);
             using var section = new LatencySection(profiles);
             section.BuildControls();
-            var groups = section.Children.OfType<SettingsSubsection>().ToArray();
-            var rows = groups.SelectMany(group => group.Children).OfType<SettingsItemV2>()
-                             .Select(row => row.Control).OfType<ExperimentPair>().ToArray();
-            var tabs = groups[0].Children.OfType<Framework.Graphics.Containers.Container>()
-                                .SelectMany(c => c.Children).OfType<OsuTabControl<string>>().Single();
+            var controls = section.Children.OfType<SettingsSubsection>().SelectMany(g => g.Children).ToArray();
+            var rows = controls.OfType<SettingsItemV2>().Select(row => row.Control).OfType<FormCheckBox>().ToArray();
+            var compare = controls.OfType<SettingsButtonV2>().Single();
+            var preset = controls.OfType<SettingsItemV2>().Select(row => row.Control).OfType<FormDropdown<LatencyMode>>().Single();
             Assert.That(rows.Length, Is.EqualTo(LatencyOption.All.Count));
-            Assert.That(tabs.Current.Value, Is.EqualTo("A"));
-            profiles.Edit(editB, LatencyMode.Stock);
-            profiles.Edit(!editB, LatencyMode.All);
-            tabs.Current.Value = editB ? "B" : "A";
-            section.RefreshProfiles();
+            Assert.That(preset.Current.Value, Is.EqualTo(LatencyMode.Stock));
+
+            preset.Current.Value = LatencyProfiles.Combined;
+            section.RefreshChoices();
+            Assert.That(rows.Count(r => r.Current.Value), Is.EqualTo(11));
+            compare.Action();
+            section.RefreshChoices();
+            Assert.That(preset.Current.Value, Is.EqualTo(LatencyMode.Stock));
+
             for (int i = 0; i < rows.Length; i++)
             {
                 var mode = LatencyOption.All[i].Bit;
-                var toggle = editB ? rows[i].B : rows[i].A;
-                toggle.Current.Value = true;
-                Assert.That(LatencyLab.Mode, Is.EqualTo(mode), mode.ToString());
-                Assert.That(editB ? profiles.A : profiles.B, Is.EqualTo(LatencyMode.All));
-                toggle.Current.Value = false;
-                section.RefreshProfiles();
+                rows[i].Current.Value = true;
+                section.RefreshChoices();
+                Assert.That(LatencyLab.Mode, Is.EqualTo(mode));
+                Assert.That(preset.Current.Value, Is.EqualTo(mode));
+                Assert.That(rows.Count(r => r.Current.Value), Is.EqualTo(1));
+                compare.Action();
+                section.RefreshChoices();
+                Assert.That(rows.Any(r => r.Current.Value), Is.False);
+                Assert.That(LatencyLab.Mode, Is.EqualTo(LatencyMode.Stock));
+                compare.Action();
+                section.RefreshChoices();
+                Assert.That(rows[i].Current.Value, Is.True);
+                Assert.That(LatencyLab.Mode, Is.EqualTo(mode));
+                rows[i].SetDefault();
                 Assert.That(LatencyLab.Mode, Is.EqualTo(LatencyMode.Stock));
             }
-            tabs.Current.Value = editB ? "A" : "B";
-            Assert.That(LatencyLab.Mode, Is.EqualTo(LatencyMode.All));
-            tabs.Current.Value = editB ? "B" : "A";
-            Assert.That(LatencyLab.Mode, Is.EqualTo(LatencyMode.Stock));
         }
     }
 }

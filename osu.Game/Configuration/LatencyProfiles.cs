@@ -1,5 +1,6 @@
 // Licensed under the MIT Licence. See LICENCE at the repository root.
 
+using System.Collections.Generic;
 using osu.Framework.Latency;
 
 namespace osu.Game.Configuration
@@ -14,35 +15,71 @@ namespace osu.Game.Configuration
 
         public const LatencyMode Combined = InputOnly | AudioTiming;
 
-        public static readonly LatencyMode[] Presets = [LatencyMode.Stock, InputOnly, AudioTiming, Combined, LatencyMode.All];
-
         private readonly OsuConfigManager config;
         private object? player;
 
         public bool Playing => player != null;
         public int Revision { get; private set; }
-        public LatencyMode A => (LatencyMode)config.Get<int>(OsuSetting.InputTimingA);
-        public LatencyMode B => (LatencyMode)config.Get<int>(OsuSetting.InputTimingB);
-        public bool SelectedB => config.Get<bool>(OsuSetting.UseInputTimingB);
-        public LatencyMode Selected => SelectedB ? B : A;
+        public LatencyMode Selected { get; private set; }
+        public LatencyMode Saved { get; private set; }
+        public IReadOnlyDictionary<LatencyMode, string> Presets { get; }
 
         public LatencyProfiles(OsuConfigManager config)
         {
             this.config = config;
+
+            // Preserve both columns from Playtest 1 as presets. Their original values are never overwritten.
+            var a = (LatencyMode)config.Get<int>(OsuSetting.InputTimingA);
+            var b = (LatencyMode)config.Get<int>(OsuSetting.InputTimingB);
+            var presets = new Dictionary<LatencyMode, string>
+            {
+                [LatencyMode.Stock] = "Stock",
+                [Combined] = "Input + song clock",
+                [InputOnly] = "Input only",
+                [AudioTiming] = "Song clock only",
+                [LatencyMode.All] = "All changes"
+            };
+
+            presets.TryAdd(a, "Previous setup A");
+            presets.TryAdd(b, "Previous setup B");
+            Presets = presets;
+
+            int selection = config.Get<int>(OsuSetting.InputTimingSelection);
+            if (selection == -1)
+            {
+                bool useB = config.Get<bool>(OsuSetting.UseInputTimingB);
+                Selected = useB ? b : a;
+                Saved = useB ? a : b;
+            }
+            else
+            {
+                Selected = (LatencyMode)selection;
+                Saved = (LatencyMode)config.Get<int>(OsuSetting.InputTimingSaved);
+            }
+
+            if (Selected != LatencyMode.Stock)
+                Saved = Selected;
+            else if (Saved == LatencyMode.Stock)
+                Saved = Combined;
+
             LatencyLab.Configure(Selected);
         }
 
-        public void Choose(bool slotB)
+        public void Select(LatencyMode mode)
         {
-            config.SetValue(OsuSetting.UseInputTimingB, slotB);
+            mode &= LatencyMode.All;
+            if (mode == Selected) return;
+
+            Selected = mode;
+            if (mode != LatencyMode.Stock)
+                Saved = mode;
+
+            config.SetValue(OsuSetting.InputTimingSaved, (int)Saved);
+            config.SetValue(OsuSetting.InputTimingSelection, (int)Selected);
             changed();
         }
 
-        public void Edit(bool slotB, LatencyMode mode)
-        {
-            config.SetValue(slotB ? OsuSetting.InputTimingB : OsuSetting.InputTimingA, (int)(mode & LatencyMode.All));
-            changed();
-        }
+        public void Compare() => Select(Selected == LatencyMode.Stock ? Saved : LatencyMode.Stock);
 
         // A break or pause releases the input reader but keeps this play's selection.
         public void Enter(object owner)
@@ -64,15 +101,5 @@ namespace osu.Game.Configuration
                 LatencyLab.Select(Selected);
             Revision++;
         }
-
-        public static string Name(LatencyMode mode) => mode switch
-        {
-            LatencyMode.Stock => "Stock",
-            InputOnly => "Input only",
-            AudioTiming => "Audio timing",
-            Combined => "Input + audio timing",
-            LatencyMode.All => "All experiments",
-            _ => "Custom"
-        };
     }
 }
