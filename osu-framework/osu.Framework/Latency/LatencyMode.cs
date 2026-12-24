@@ -36,6 +36,7 @@ namespace osu.Framework.Latency
         DirectHitsounds = 1 << 25,
         HoldClockOnGap = 1 << 26,
         ReduceGameplayWork = 1 << 27,
-        All = (1 << 28) - 1
+        UncapGameplay = 1 << 28,
+        All = (1 << 29) - 1
     }
 }

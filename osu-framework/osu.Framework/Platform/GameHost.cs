@@ -462,6 +462,7 @@ namespace osu.Framework.Platform
         private ulong frameCount;
 
         private bool independentUpdate;
+        private bool gameplayUncapped;
 
         protected virtual void UpdateFrame()
         {
@@ -488,11 +489,18 @@ namespace osu.Framework.Platform
             Root.UpdateSubTree();
             Root.UpdateSubTreeMasking();
 
+            // The player can start or end a live timeline during the update, without a settings change.
+            if (Window != null)
+                updateFrameLimits(force: false);
+
             using (var buffer = drawRoots.GetForWrite())
                 buffer.Object = Root.GenerateDrawNodeSubtree(frameCount, buffer.Index, false);
         }
 
         private bool didRenderFrame;
+
+        internal static bool ShouldSkipDisplayLink(GraphicsSurfaceType surface, FrameSync mode, bool active, bool benchmark, IRenderer renderer)
+            => surface == GraphicsSurfaceType.Metal && ShouldUncapGameplay(mode, active, benchmark) && !renderer.VerticalSync;
 
         protected virtual void DrawFrame()
         {
@@ -509,7 +517,8 @@ namespace osu.Framework.Platform
 
             // Do *not* allow tearing when VRR enabled, not even in fullscreen via mechanisms like FifoRelaxed, to ensure we can pace
             // the monitor's refresh cycle correctly.
-            bool isVrr = frameSyncMode.Value == FrameSync.VSyncVRR;
+            var mode = frameSyncMode.Value;
+            bool isVrr = mode == FrameSync.VSyncVRR;
             Renderer.AllowTearing = windowMode.Value == WindowMode.Fullscreen && !isVrr;
 
             TripleBuffer<DrawNode>.Buffer buffer;
@@ -521,7 +530,16 @@ namespace osu.Framework.Platform
                 // will potentially be in a bad state and take the timeout value (1 second) to recover.
                 // Furthermore, don't wait when in VRR mode as we want to be the ones in control of pacing the monitor's refresh cycle.
                 if (didRenderFrame && !isVrr)
-                    Renderer.WaitUntilNextFrameReady();
+                {
+                    // Metal on macOS waits for CVDisplayLink even with VSync off. Use the rate applied
+                    // by the draw scheduler and recheck live play in case it ended since that change.
+                    bool skipDisplayLink = RuntimeInfo.OS == RuntimeInfo.Platform.macOS
+                                           && DrawThread.Clock.MaximumUpdateHz == double.MaxValue
+                                           && ShouldSkipDisplayLink(Window.GraphicsSurface.Type, mode, IsActive.Value, AllowBenchmarkUnlimitedFrames, Renderer);
+
+                    if (!skipDisplayLink)
+                        Renderer.WaitUntilNextFrameReady();
+                }
 
                 didRenderFrame = false;
                 buffer = drawRoots.GetForRead(IsActive.Value ? TripleBuffer<DrawNode>.DEFAULT_READ_TIMEOUT : 0);
@@ -1331,10 +1349,7 @@ namespace osu.Framework.Platform
         /// - GPU overhead can lead to unexpected pipeline blocking (and stutters as a result).
         ///   Also, in general graphics card manufacturers do not test their hardware at insane frame rates and
         ///   therefore drivers are not optimised to handle this kind of throughput.
-        /// - We only harvest input at 1000hz, so running any higher has zero benefits.
-        ///
-        /// We limit things to the same rate we poll input at, to keep both gamers and their systems happy
-        /// and (more) stutter-free.
+        /// By default we limit things to the same rate we poll input at.
         /// </summary>
         private const int maximum_sane_fps = GameThread.DEFAULT_ACTIVE_HZ;
 
@@ -1343,7 +1358,29 @@ namespace osu.Framework.Platform
             if (Window == null)
                 return;
 
-            double refreshRate = Window.CurrentDisplayMode.Value.RefreshRate;
+            setVSyncMode();
+            updateFrameLimits(force: true);
+        }
+
+        internal static bool ShouldUncapGameplay(FrameSync mode, bool active, bool benchmark)
+            => mode == FrameSync.Unlimited && active && !benchmark && Latency.LatencyLab.Current?.Has(Latency.LatencyMode.UncapGameplay) == true;
+
+        private void updateFrameLimits(bool force)
+        {
+            var mode = frameSyncMode.Value;
+            bool benchmark = AllowBenchmarkUnlimitedFrames;
+            bool uncap = ShouldUncapGameplay(mode, IsActive.Value, benchmark);
+            if (!force && uncap == gameplayUncapped)
+                return;
+
+            gameplayUncapped = uncap;
+            (MaximumDrawHz, MaximumUpdateHz) = GetFrameLimits(mode, Window.CurrentDisplayMode.Value.RefreshRate, executionMode.Value, benchmark, uncap);
+        }
+
+        internal static (double Draw, double Update) GetFrameLimits(FrameSync mode, double refreshRate, ExecutionMode execution, bool benchmark, bool uncapGameplay)
+        {
+            if (uncapGameplay)
+                return (double.MaxValue, double.MaxValue);
 
             // For invalid refresh rates let's assume 60 Hz as it is most common.
             if (refreshRate <= 0)
@@ -1352,9 +1389,7 @@ namespace osu.Framework.Platform
             double drawLimiter = refreshRate;
             double updateLimiter = drawLimiter * 2;
 
-            setVSyncMode();
-
-            switch (frameSyncMode.Value)
+            switch (mode)
             {
                 case FrameSync.VSync:
                     drawLimiter = int.MaxValue;
@@ -1390,15 +1425,14 @@ namespace osu.Framework.Platform
                     break;
             }
 
-            if (!AllowBenchmarkUnlimitedFrames)
+            if (!benchmark)
             {
                 drawLimiter = Math.Min(maximum_sane_fps, drawLimiter);
                 updateLimiter = Math.Min(maximum_sane_fps, updateLimiter);
             }
 
-            MaximumDrawHz = drawLimiter;
-            MaximumUpdateHz = executionMode.Value == ExecutionMode.SingleThread && !Latency.LatencyLab.Has(Latency.LatencyMode.IndependentUpdate)
-                ? drawLimiter : updateLimiter;
+            bool singleThread = execution == ExecutionMode.SingleThread && !Latency.LatencyLab.Has(Latency.LatencyMode.IndependentUpdate);
+            return (drawLimiter, singleThread ? drawLimiter : updateLimiter);
         }
 
         private void setVSyncMode()

@@ -231,7 +231,7 @@ namespace osu.Game.Graphics.UserInterface
 
         private void updateFpsDisplay()
         {
-            counterDrawFPS.Colour = getColour(displayedFpsCount / aimDrawFPS);
+            counterDrawFPS.Colour = getColour(displayedFpsCount, aimDrawFPS);
             counterDrawFPS.Text = $"{displayedFpsCount:#,0} fps";
         }
 
@@ -241,39 +241,32 @@ namespace osu.Game.Graphics.UserInterface
                 ? $"{displayedFrameTime:N1} ms"
                 : $"{displayedFrameTime:N0} ms";
 
-            counterUpdateFrameTime.Colour = getColour((1000 / displayedFrameTime) / aimUpdateFPS);
+            counterUpdateFrameTime.Colour = getColour(1000 / displayedFrameTime, aimUpdateFPS);
         }
 
         private bool updateAimFPS()
         {
-            if (updateClock.Throttling)
-            {
-                double newAimDrawFPS = drawClock.MaximumUpdateHz;
-                double newAimUpdateFPS = updateClock.MaximumUpdateHz;
+            // An uncapped clock has no target to fall below. Single-threaded play uses the input clock for both.
+            bool separateClocks = updateClock.Throttling;
+            double newAimDrawFPS = getTarget(separateClocks ? drawClock.MaximumUpdateHz : inputClock.MaximumUpdateHz);
+            double newAimUpdateFPS = separateClocks ? getTarget(updateClock.MaximumUpdateHz) : newAimDrawFPS;
 
-                if (aimDrawFPS != newAimDrawFPS || aimUpdateFPS != newAimUpdateFPS)
-                {
-                    aimDrawFPS = newAimDrawFPS;
-                    aimUpdateFPS = newAimUpdateFPS;
-                    return true;
-                }
-            }
-            else
-            {
-                double newAimFPS = inputClock.MaximumUpdateHz;
+            if (aimDrawFPS == newAimDrawFPS && aimUpdateFPS == newAimUpdateFPS)
+                return false;
 
-                if (aimDrawFPS != newAimFPS || aimUpdateFPS != newAimFPS)
-                {
-                    aimUpdateFPS = aimDrawFPS = newAimFPS;
-                    return true;
-                }
-            }
+            aimDrawFPS = newAimDrawFPS;
+            aimUpdateFPS = newAimUpdateFPS;
+            return true;
 
-            return false;
+            static double getTarget(double hz) => hz == double.MaxValue ? 0 : hz;
         }
 
-        private ColourInfo getColour(double performanceRatio)
+        private ColourInfo getColour(double fps, double target)
         {
+            if (target == 0)
+                return colours.GrayF;
+
+            double performanceRatio = fps / target;
             if (performanceRatio < 0.5f)
                 return Interpolation.ValueAt(performanceRatio, colours.Red, colours.Orange2, 0, 0.5);
 

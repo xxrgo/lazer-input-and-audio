@@ -40,6 +40,8 @@ namespace osu.Game.Overlays.Settings.Sections
 
             new(LatencyMode.IndependentUpdate, frames, "Separate updates from drawing",
                 "Keep gameplay running through slow frames. Targets at least 1,000 updates per second and can use more CPU."),
+            new(LatencyMode.UncapGameplay, frames, "Remove the 1,000 FPS limit during play",
+                "With Frame limiter set to Unlimited, let drawing and updates run as fast as possible. Can increase power use and stutter."),
             new(LatencyMode.ReduceGameplayWork, frames, "Reduce background work during play",
                 "Skip idle overlays and avoid rebuilding input state while keys are held."),
             new(LatencyMode.FramePacing, frames, "Keep frame pacing after a hitch",

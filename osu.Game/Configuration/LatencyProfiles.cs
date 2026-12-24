@@ -28,6 +28,8 @@ namespace osu.Game.Configuration
                                                  LatencyMode.DeviceDelay | LatencyMode.DetectPeriod | LatencyMode.FrameTimeline |
                                                  LatencyMode.HoldClockOnGap | LatencyMode.ScheduledSamples | LatencyMode.ScheduleKeysounds;
 
+        private const LatencyMode manual_options = LatencyMode.NegotiateOutput | LatencyMode.UncapGameplay;
+
         private readonly OsuConfigManager config;
         private object? player;
 
@@ -57,8 +59,9 @@ namespace osu.Game.Configuration
                 [Combined & Supported] = "Input + song clock",
                 [InputOnly & Supported] = "Input only",
                 [AudioTiming & Supported] = "Song clock only",
-                // Exclusive output can interrupt other apps. Require its own checkbox.
-                [Supported & ~LatencyMode.NegotiateOutput] = platform == RuntimeInfo.Platform.Windows ? "All except exclusive audio" : "All available changes"
+                [Supported & ~manual_options] = platform == RuntimeInfo.Platform.Windows
+                    ? "All except exclusive audio and uncapped FPS"
+                    : "All except uncapped FPS"
             };
 
             presets.TryAdd(a, "Previous setup A");

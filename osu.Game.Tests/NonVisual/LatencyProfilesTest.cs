@@ -53,12 +53,14 @@ namespace osu.Game.Tests.NonVisual
         {
             const LatencyMode mix = LatencyMode.IndependentJudgement | LatencyMode.MultimediaScheduling |
                                     LatencyMode.NegotiateOutput | LatencyMode.PreloadSamples | LatencyMode.ScheduleKeysounds |
-                                    LatencyMode.DirectHitsounds | LatencyMode.HoldClockOnGap | LatencyMode.ReduceGameplayWork;
+                                    LatencyMode.DirectHitsounds | LatencyMode.HoldClockOnGap | LatencyMode.ReduceGameplayWork |
+                                    LatencyMode.UncapGameplay;
             using (var config = new OsuConfigManager(storage))
             {
                 var profiles = new LatencyProfiles(config, RuntimeInfo.Platform.Windows);
                 Assert.That((profiles.Selected | profiles.Saved) & mix, Is.EqualTo(LatencyMode.Stock));
-                Assert.That(profiles.Presets.Keys.Any(p => p.HasFlag(LatencyMode.NegotiateOutput)), Is.False);
+                const LatencyMode manual = LatencyMode.NegotiateOutput | LatencyMode.UncapGameplay;
+                Assert.That(profiles.Presets.Keys.Any(p => (p & manual) != 0), Is.False);
                 profiles.Select(mix);
                 profiles.Compare();
                 config.Save();

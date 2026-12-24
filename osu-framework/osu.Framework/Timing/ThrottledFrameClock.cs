@@ -58,7 +58,16 @@ namespace osu.Framework.Timing
             if (Throttling && MaximumUpdateHz > 0 && MaximumUpdateHz < double.MaxValue)
                 throttle();
             else
+            {
+                if (MaximumUpdateHz == double.MaxValue)
+                {
+                    // A previous deadline or overrun must not carry through an uncapped interval.
+                    deadline = default;
+                    accumulatedSleepError = 0;
+                }
+
                 TimeSlept = 0;
+            }
 
             Debug.Assert(TimeSlept <= ElapsedFrameTime);
         }
