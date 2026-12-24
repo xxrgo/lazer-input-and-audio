@@ -44,6 +44,11 @@ namespace osu.Framework.Timing
                 nativeSleep = new UnixNativeSleep();
         }
 
+        internal ThrottledFrameClock(INativeSleep? nativeSleep)
+        {
+            this.nativeSleep = nativeSleep;
+        }
+
         public override void ProcessFrame()
         {
             Debug.Assert(MaximumUpdateHz >= 0);
@@ -90,7 +95,7 @@ namespace osu.Framework.Timing
                     return;
                 }
 
-                bool precise = IsPresentationThread && play.Has(LatencyMode.PreciseFrameWait) && nativeSleep is WindowsNativeSleep;
+                bool precise = IsPresentationThread && play.Has(LatencyMode.PreciseFrameWait) && nativeSleep is WindowsNativeSleep or UnixNativeSleep;
                 if (play.Has(LatencyMode.FramePacing) || hz != MaximumUpdateHz || precise)
                 {
                     accumulatedSleepError = 0;
@@ -146,10 +151,44 @@ namespace osu.Framework.Timing
                 if (!windows.Sleep(timeSpan, wake))
                     wake.WaitOne(timeSpan);
             }
+            else if (wake != null)
+                waitForSignal(milliseconds, wake);
             else if (nativeSleep?.Sleep(timeSpan) != true)
                 Thread.Sleep(timeSpan);
 
             return (CurrentTime = SourceTime) - before;
+        }
+
+        private void waitForSignal(double milliseconds, AutoResetEvent wake)
+        {
+            // Managed waits use whole milliseconds. Keep those interruptible, then
+            // use at most two short native sleeps to cover the fractional part.
+            if (nativeSleep == null)
+            {
+                wake.WaitOne((int)Math.Ceiling(milliseconds));
+                return;
+            }
+
+            int whole = (int)milliseconds;
+            if (wake.WaitOne(whole)) return;
+
+            double tail = milliseconds - whole;
+            while (tail > 0)
+            {
+                // Include time already spent waiting so an oversleep shortens the tail.
+                double remaining = Math.Min(tail, milliseconds - (SourceTime - CurrentTime));
+                if (remaining <= 0) return;
+
+                double slice = Math.Min(remaining, 0.5);
+                if (!nativeSleep.Sleep(TimeSpan.FromMilliseconds(slice)))
+                {
+                    wake.WaitOne(1);
+                    return;
+                }
+
+                tail = remaining - slice;
+                if (tail > 0 && wake.WaitOne(0)) return;
+            }
         }
 
         public void Dispose()
