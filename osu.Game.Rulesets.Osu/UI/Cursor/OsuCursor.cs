@@ -85,6 +85,7 @@ namespace osu.Game.Rulesets.Osu.UI.Cursor
         protected override void LoadComplete()
         {
             base.LoadComplete();
+            input = GetContainingInputManager() as OsuInputManager;
             cursorScale.Value = CalculateCursorScale();
         }
 
