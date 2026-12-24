@@ -17,7 +17,11 @@ using osu.Game.Configuration;
 using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.Cursor;
 using osu.Game.Rulesets;
+using osu.Game.Rulesets.Judgements;
+using osu.Game.Rulesets.Osu.Objects;
+using osu.Game.Rulesets.Scoring;
 using osu.Game.Rulesets.UI;
+using osu.Game.Scoring;
 using osu.Game.Screens.Play;
 using osu.Game.Skinning;
 using osu.Game.Storyboards;
@@ -61,6 +65,26 @@ namespace osu.Game.Tests.Visual.Gameplay
 
             AddStep("resume player", () => Player.GameplayClockContainer.Start());
             confirmClockRunning(true);
+        }
+
+        [Test]
+        public void TestReapplyingFailedJudgementDuringFailAnimation()
+        {
+            AddStep("fail, rewind the result and apply it again", () =>
+            {
+                var result = new JudgementResult(new HitCircle(), new Judgement()) { Type = HitResult.Miss };
+                var health = Player.HealthProcessor;
+                health.FailConditions += (_, judged) => judged == result;
+                health.ApplyResult(result);
+                Assert.That(Player.GameplayState.HasFailed, Is.True);
+                health.RevertResult(result);
+                Assert.That(health.HasFailed, Is.False);
+                Assert.That(Player.GameplayState.HasFailed, Is.True);
+                health.ApplyResult(result);
+                Assert.That(health.HasFailed, Is.True);
+            });
+            AddUntilStep("fail screen visible", () => Player.FailOverlayVisible);
+            AddAssert("failed score concluded once", () => Player.FailedScoreCount == 1);
         }
 
         [Test]
@@ -482,6 +506,14 @@ namespace osu.Game.Tests.Visual.Gameplay
             public bool FailOverlayVisible => FailOverlay.State.Value == Visibility.Visible;
 
             public bool PauseOverlayVisible => PauseOverlay.State.Value == Visibility.Visible;
+
+            public int FailedScoreCount { get; private set; }
+
+            protected override void ConcludeFailedScore(Score score)
+            {
+                FailedScoreCount++;
+                base.ConcludeFailedScore(score);
+            }
 
             public override void OnEntering(ScreenTransitionEvent e)
             {

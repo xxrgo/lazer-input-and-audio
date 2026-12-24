@@ -999,6 +999,11 @@ namespace osu.Game.Screens.Play
             if (GameplayState.HasQuit)
                 return false;
 
+            // Rewinding a judgement restores the health processor's earlier
+            // failure flag. A player already in its fail sequence stays failed.
+            if (GameplayState.HasFailed)
+                return true;
+
             if (!CheckModsAllowFailure())
                 return false;
 

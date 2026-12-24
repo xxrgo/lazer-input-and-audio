@@ -19,7 +19,7 @@ namespace osu.Game.Overlays.Settings.Sections
             new(LatencyMode.NativeInput, pointer, "Read Windows input on a separate thread",
                 "Read keys and mouse input even when the window is busy. The built-in tablet driver keeps its own input path."),
             new(LatencyMode.AbsoluteTablet, pointer, "Keep the tablet’s mapped area",
-                "Use the pen position reported by the driver without scaling it again. Mouse sensitivity stays the same."),
+                "Use the pen position exactly as reported by the tablet driver. Mouse sensitivity stays the same."),
             new(LatencyMode.EventOrder, pointer, "Match taps to cursor position",
                 "Judge a flick where the cursor was when you tapped, even if it has already moved away."),
             new(LatencyMode.LateCursor, pointer, "Draw the latest cursor position",
