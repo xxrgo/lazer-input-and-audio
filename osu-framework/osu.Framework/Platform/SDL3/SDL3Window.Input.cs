@@ -33,6 +33,7 @@ namespace osu.Framework.Platform.SDL3
         }
 
         private bool relativeMouseMode;
+        protected bool NativePointerActive { get; set; }
 
         /// <summary>
         /// Set the state of SDL3's RelativeMouseMode (https://wiki.libsdl.org/SDL_SetRelativeMouseMode).
@@ -51,7 +52,11 @@ namespace osu.Framework.Platform.SDL3
                     throw new InvalidOperationException($"Cannot set {nameof(RelativeMouseMode)} to true when the cursor is not hidden via {nameof(CursorState)}.");
 
                 relativeMouseMode = value;
-                ScheduleCommand(() => SDL_SetWindowRelativeMouseMode(SDLWindowHandle, value).LogErrorIfFailed());
+                ScheduleCommand(() =>
+                {
+                    if (!NativePointerActive)
+                        SDL_SetWindowRelativeMouseMode(SDLWindowHandle, value).LogErrorIfFailed();
+                });
                 updateCursorConfinement();
             }
         }

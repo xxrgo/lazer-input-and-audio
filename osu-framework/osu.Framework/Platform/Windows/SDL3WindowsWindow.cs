@@ -6,7 +6,10 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using osu.Framework.Input;
+using osu.Framework.Input.Handlers.Keyboard;
 using osu.Framework.Input.Handlers.Mouse;
+using osu.Framework.Input.Handlers.Pen;
+using osu.Framework.Latency;
 using osu.Framework.Platform.SDL3;
 using osu.Framework.Platform.Windows.Native;
 using osuTK;
@@ -57,6 +60,60 @@ namespace osu.Framework.Platform.Windows
             // disable all pen and touch feedback as this causes issues when running "optimised" fullscreen under Direct3D11.
             foreach (var feedbackType in Enum.GetValues<FeedbackType>())
                 Native.Input.SetWindowFeedbackSetting(WindowHandle, feedbackType, false);
+        }
+
+        private GameplayTimeline? lastSession;
+        private GameplayRawInput? gameInput;
+
+        internal unsafe void EnableGameplayInput(MouseHandler mouse, KeyboardHandler keyboard, PenHandler pen)
+        {
+            // Update here is the window's main loop. Only this thread changes SDL raw mode.
+            Update += () =>
+            {
+                var next = LatencyLab.Current is { Accepting: true } session && session.Has(LatencyMode.NativeInput) &&
+                           IsActive.Value && !SDL_TextInputActive(SDLWindowHandle) && keyboard.Enabled.Value && mouse.Enabled.Value ? session : null;
+                if (lastSession == next)
+                {
+                    if (gameInput?.HasExited == true)
+                    {
+                        stopCapture();
+                    }
+                    return;
+                }
+
+                stopCapture();
+                lastSession = next;
+                if (next == null)
+                    return;
+
+                // SDL's relative mode registers for raw mouse. Give it back first and
+                // decline native mode if another owner still has either registration.
+                if (!SDL_SetHint(SDL_HINT_WINDOWS_RAW_KEYBOARD, "0"u8) ||
+                    !SDL_SetWindowRelativeMouseMode(SDLWindowHandle, false))
+                {
+                    SDL_SetHint(SDL_HINT_WINDOWS_RAW_KEYBOARD, "1"u8);
+                    return;
+                }
+                NativePointerActive = true;
+                gameInput = new GameplayRawInput(next, WindowHandle, mouse.UseRelativeMode.Value,
+                    (float)mouse.Sensitivity.Value, (float)pen.Sensitivity.Value);
+                gameInput.Start();
+            };
+
+            Exited += stopCapture;
+        }
+
+        private unsafe void stopCapture()
+        {
+            if (gameInput == null) return;
+            gameInput.Dispose();
+            gameInput = null;
+            NativePointerActive = false;
+            if (Exists && SDLWindowHandle != null)
+            {
+                SDL_SetHint(SDL_HINT_WINDOWS_RAW_KEYBOARD, "1"u8);
+                SDL_SetWindowRelativeMouseMode(SDLWindowHandle, RelativeMouseMode);
+            }
         }
 
         protected override bool HandleEventFromFilter(SDL_Event e)

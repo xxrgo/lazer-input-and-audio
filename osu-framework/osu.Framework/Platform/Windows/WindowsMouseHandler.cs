@@ -2,6 +2,9 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System.Runtime.Versioning;
+using System.Linq;
+using osu.Framework.Input.Handlers.Keyboard;
+using osu.Framework.Input.Handlers.Pen;
 using osu.Framework.Input.Handlers.Mouse;
 using osuTK;
 
@@ -27,6 +30,10 @@ namespace osu.Framework.Platform.Windows
 
             if (window is SDL2WindowsWindow)
                 initialiseSDL2(host);
+
+            if (window is SDL3WindowsWindow windows)
+                windows.EnableGameplayInput(this, host.AvailableInputHandlers.OfType<KeyboardHandler>().First(),
+                    host.AvailableInputHandlers.OfType<PenHandler>().First());
 
             return base.Initialize(host);
         }
