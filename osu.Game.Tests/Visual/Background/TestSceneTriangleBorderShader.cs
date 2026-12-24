@@ -114,7 +114,7 @@ namespace osu.Game.Tests.Visual.Background
                     shader.BindUniformBlock("m_BorderData", borderDataBuffer);
                 }
 
-                protected override bool CanDrawOpaqueInterior => false;
+                protected internal override bool CanDrawOpaqueInterior => false;
 
                 protected override void Dispose(bool isDisposing)
                 {
