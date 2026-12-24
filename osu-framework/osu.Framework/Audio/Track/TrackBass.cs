@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using osu.Framework.Audio.Callbacks;
 using osu.Framework.Audio.Mixing;
 using osu.Framework.Audio.Mixing.Bass;
+using osu.Framework.Latency;
 using osu.Framework.Extensions;
 using osu.Framework.Extensions.ObjectExtensions;
 using osu.Framework.Utils;
@@ -252,6 +253,7 @@ namespace osu.Framework.Audio.Track
                 return;
 
             bassMixer.ChannelPause(this, true);
+            markTransportChange();
         }
 
         private int direction;
@@ -289,7 +291,9 @@ namespace osu.Framework.Audio.Track
 
             setLoopFlag(Looping);
 
-            return bassMixer.ChannelPlay(this);
+            bool started = bassMixer.ChannelPlay(this);
+            if (started) markTransportChange();
+            return started;
         }
 
         public override bool Looping
@@ -326,7 +330,10 @@ namespace osu.Framework.Audio.Track
             long pos = Bass.ChannelSeconds2Bytes(activeStream, clamped / 1000d);
 
             if (pos != bassMixer.ChannelGetPosition(this))
+            {
                 bassMixer.ChannelSetPosition(this, pos);
+                markTransportChange();
+            }
 
             // current time updates are safe to perform from enqueued actions,
             // but not always safe to perform from BASS callbacks, since those can sometimes use a separate thread.
@@ -339,12 +346,41 @@ namespace osu.Framework.Audio.Track
         {
             Debug.Assert(CanPerformInline);
 
+            var output = OutputTimeline.Device;
+            int generation = output?.MixGeneration ?? 0;
             long bytePosition = bassMixer.ChannelGetPosition(this);
 
             // A mixer with the MixerNonStop flag may not have a valid position if the underlying track is not in a valid state.
             // See https://www.un4seen.com/forum/?msg=142145.
             if (bytePosition != -1)
-                Interlocked.Exchange(ref currentTime, Bass.ChannelBytes2Seconds(activeStream, bytePosition) * 1000);
+            {
+                double ms = Bass.ChannelBytes2Seconds(activeStream, bytePosition) * 1000;
+                if (output != null && output.TryMatch(generation, out var block))
+                {
+                    int next = unchecked(stampVersion + 1);
+                    stamps[next & 1] = (output, block, ms);
+                    Volatile.Write(ref stampVersion, next);
+                }
+                Interlocked.Exchange(ref currentTime, ms);
+            }
+        }
+
+        private readonly (OutputTimeline? Device, OutputBlock Block, double Time)[] stamps = new (OutputTimeline?, OutputBlock, double)[2];
+        private int stampVersion;
+        private long transportChangedAt;
+
+        private void markTransportChange() => Volatile.Write(ref transportChangedAt, Stopwatch.GetTimestamp());
+
+        internal OutputBlock MatchedBlock(OutputTimeline output, double time)
+        {
+            int version = Volatile.Read(ref stampVersion);
+            var stamp = stamps[version & 1];
+            Thread.MemoryBarrier();
+            // Mixer time can change synchronously on seek. Do not project the
+            // new position from a block that still belonged to the old play.
+            return version == Volatile.Read(ref stampVersion) && stamp.Device == output && stamp.Time == time &&
+                   stamp.Block.StartTicks > Volatile.Read(ref transportChangedAt)
+                ? stamp.Block : default;
         }
 
         private double currentTime;

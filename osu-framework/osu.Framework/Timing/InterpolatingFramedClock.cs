@@ -3,6 +3,8 @@
 
 using System;
 using System.Diagnostics;
+using osu.Framework.Audio.Track;
+using osu.Framework.Latency;
 using osu.Framework.Utils;
 
 namespace osu.Framework.Timing
@@ -75,6 +77,20 @@ namespace osu.Framework.Timing
 
         private double currentTime;
 
+        public LatencyMode OutputMode { get; set; }
+        public OutputBlock SourceBlock { get; private set; }
+        private MusicFollower follower;
+        private OutputTimeline? lastDevice;
+        private LatencyMode lastMode;
+
+        public void ResetOutputTracking()
+        {
+            follower.Reset();
+            SourceBlock = default;
+            if ((OutputMode & (LatencyMode.MusicClock | LatencyMode.FrameTimeline | LatencyMode.ConfirmJumps)) != 0)
+                IsInterpolating = false;
+        }
+
         public InterpolatingFramedClock(IFrameBasedClock? source = null)
         {
             ChangeSource(source);
@@ -94,6 +110,7 @@ namespace osu.Framework.Timing
             framedSourceClock = Source as IFrameBasedClock ?? new FramedClock(source);
 
             IsInterpolating = false;
+            follower.Reset();
             currentTime = framedSourceClock.CurrentTime;
         }
 
@@ -107,9 +124,48 @@ namespace osu.Framework.Timing
             bool sourceIsRunning = framedSourceClock.IsRunning;
 
             bool sourceHasElapsed = framedSourceClock.ElapsedFrameTime != 0;
+            double target = framedSourceClock.CurrentTime;
 
             try
             {
+                if (OutputMode != lastMode)
+                {
+                    follower.Reset();
+                    IsInterpolating = false;
+                    lastMode = OutputMode;
+                }
+
+                var device = OutputTimeline.Device;
+                SourceBlock = device != null && framedSourceClock is DecouplingFramedClock { Source: TrackBass track }
+                    ? track.MatchedBlock(device, target)
+                    : default;
+
+                if ((OutputMode & (LatencyMode.MusicClock | LatencyMode.FrameTimeline | LatencyMode.ConfirmJumps)) != 0)
+                {
+                    if (device != lastDevice)
+                    {
+                        lastDevice = device;
+                        follower.Reset();
+                    }
+
+                    bool confirm = (OutputMode & LatencyMode.ConfirmJumps) != 0;
+                    var block = SourceBlock;
+                    long reading = block.StartTicks != 0 ? block.StartTicks : BitConverter.DoubleToInt64Bits(target);
+                    if (device != null && sourceIsRunning && target > 0 && (OutputMode & LatencyMode.FrameTimeline) != 0)
+                    {
+                        target += block.Adjustment(Stopwatch.GetTimestamp(), device.QueueEstimate(OutputMode) != null) * Rate;
+                    }
+                    if ((OutputMode & LatencyMode.MusicClock) != 0)
+                    {
+                        currentTime = follower.Advance(target, realtimeClock.ElapsedFrameTime, Rate, sourceIsRunning, confirm, reading);
+                        IsInterpolating = sourceIsRunning;
+                        return;
+                    }
+
+                    if (confirm && IsInterpolating && sourceIsRunning && Rate > 0)
+                        target = follower.FilterJump(target, currentTime + realtimeClock.ElapsedFrameTime * Rate, Rate, reading);
+                }
+
                 if (!sourceIsRunning)
                 {
                     // While the source isn't running, we remain in the current interpolation mode unless there's a seek.
@@ -132,20 +188,20 @@ namespace osu.Framework.Timing
                     // If we differ from the current time of the source, gradually approach the ground truth.
                     //
                     // The remaining error halves every half-life ms.
-                    currentTime = Interpolation.DampContinuously(currentTime, framedSourceClock.CurrentTime, DriftRecoveryHalfLife, realtimeClock.ElapsedFrameTime);
+                    currentTime = Interpolation.DampContinuously(currentTime, target, DriftRecoveryHalfLife, realtimeClock.ElapsedFrameTime);
 
-                    bool withinAllowableError = Math.Abs(framedSourceClock.CurrentTime - currentTime) <= AllowableErrorMilliseconds * Rate;
+                    bool withinAllowableError = Math.Abs(target - currentTime) <= AllowableErrorMilliseconds * Rate;
 
                     if (!withinAllowableError)
                     {
                         // if we've exceeded the allowable error, we should use the source clock's time value.
                         IsInterpolating = false;
-                        currentTime = framedSourceClock.CurrentTime;
+                        currentTime = target;
                     }
                 }
                 else
                 {
-                    currentTime = framedSourceClock.CurrentTime;
+                    currentTime = target;
 
                     // Of importance, only start interpolating from the next frame.
                     // The first frame after a clock starts may give very incorrect results, ie. due to a seek in the frame before.

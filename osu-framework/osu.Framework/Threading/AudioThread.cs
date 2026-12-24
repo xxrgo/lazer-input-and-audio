@@ -12,6 +12,7 @@ using ManagedBass.Wasapi;
 using osu.Framework.Audio;
 using osu.Framework.Bindables;
 using osu.Framework.Development;
+using osu.Framework.Latency;
 using osu.Framework.Logging;
 using osu.Framework.Platform.Linux.Native;
 
@@ -52,9 +53,37 @@ namespace osu.Framework.Threading
         private static readonly GlobalStatistic<double> cpu_usage = GlobalStatistics.Get<double>("Audio", "Bass CPU%");
 
         private long frameCount;
+        private const LatencyMode measuredOutput = LatencyMode.DeviceDelay | LatencyMode.DetectPeriod | LatencyMode.FrameTimeline |
+                                                   LatencyMode.ConfirmJumps | LatencyMode.AudioBuffer | LatencyMode.RatePreparation | LatencyMode.ScheduledSamples;
+        private const LatencyMode outputOptions = LatencyMode.AudioBuffer | LatencyMode.RatePreparation;
+        private LatencyMode lastOutputOptions = LatencyLab.Mode & outputOptions;
 
         private void onNewFrame()
         {
+            // Only these two experiments change the device/mixer graph. Switching
+            // timing estimators keeps the same running device and warmed-up samples.
+            var selected = LatencyLab.Mode & outputOptions;
+            if (selected != lastOutputOptions)
+            {
+                lastOutputOptions = selected;
+                safePeriod = false;
+                if (globalMixerHandle.Value != null)
+                {
+                    freeWasapi();
+                    initWasapi(lastWasapiDevice);
+                    updateAudioManagers();
+                }
+            }
+
+            if (LatencyLab.Has(LatencyMode.AudioBuffer) && !safePeriod && OutputTimeline.Device?.RecoveryRequested == true)
+            {
+                safePeriod = true;
+                Logger.Log("Repeated output gaps. Returning to the device's default period.", level: LogLevel.Important);
+                freeWasapi();
+                initWasapi(lastWasapiDevice);
+                updateAudioManagers();
+            }
+
             if (frameCount++ % 1000 == 0)
                 cpu_usage.Value = Bass.CPUUsage;
 
@@ -124,6 +153,8 @@ namespace osu.Framework.Threading
         private WasapiProcedure? wasapiProcedure;
         private WasapiNotifyProcedure? wasapiNotifyProcedure;
         private ScheduledDelegate? wasapiPendingRecoveryInit;
+        private bool safePeriod;
+        private int lastWasapiDevice;
 
         /// <summary>
         /// If a global mixer is being used, this will be the BASS handle for it.
@@ -225,6 +256,7 @@ namespace osu.Framework.Threading
 
         private bool initWasapi(int wasapiDevice)
         {
+            lastWasapiDevice = wasapiDevice;
             // This is intentionally initialised inline and stored to a field.
             // If we don't do this, it gets GC'd away.
             wasapiProcedure ??= (buffer, length, _) =>
@@ -232,7 +264,25 @@ namespace osu.Framework.Threading
                 if (globalMixerHandle.Value == null)
                     return 0;
 
-                return Bass.ChannelGetData(globalMixerHandle.Value!.Value, buffer, length);
+                var output = OutputTimeline.Device;
+                if (output == null || ((LatencyLab.Mode & measuredOutput) == 0 && !TimingStatistics.Enabled))
+                    return Bass.ChannelGetData(globalMixerHandle.Value!.Value, buffer, length);
+
+                long at = Stopwatch.GetTimestamp();
+                // This is a pre-write probe. The pending byte count excludes the new block.
+                int queued = output.Snapshot.Ready ? -1 : BassWasapi.GetData(IntPtr.Zero, (int)DataFlags.Available);
+                output.BeginMix();
+                try
+                {
+                    int mixed = Bass.ChannelGetData(globalMixerHandle.Value!.Value, buffer, length);
+                    output.Submit(at, length, queued);
+                    if (mixed != length) output.NoteShortRead(at);
+                    return Math.Max(0, mixed);
+                }
+                finally
+                {
+                    output.EndMix();
+                }
             };
 
             wasapiNotifyProcedure ??= (notify, device, _) =>
@@ -266,7 +316,14 @@ namespace osu.Framework.Threading
                 });
             };
 
-            bool initialised = BassWasapi.Init(wasapiDevice, Procedure: wasapiProcedure, Flags: WasapiInitFlags.EventDriven | WasapiInitFlags.AutoFormat, Buffer: 0f, Period: float.Epsilon);
+            const WasapiInitFlags flags = WasapiInitFlags.EventDriven | WasapiInitFlags.AutoFormat;
+            float period = LatencyLab.Has(LatencyMode.AudioBuffer) ? (safePeriod ? 0f : LatencyLab.RequestedPeriodMs / 1000f) : float.Epsilon;
+            bool initialised = BassWasapi.Init(wasapiDevice, Procedure: wasapiProcedure, Flags: flags, Buffer: 0f, Period: period);
+            if (!initialised && LatencyLab.Has(LatencyMode.AudioBuffer) && !safePeriod)
+            {
+                safePeriod = true;
+                initialised = BassWasapi.Init(wasapiDevice, Procedure: wasapiProcedure, Flags: flags, Buffer: 0f, Period: 0f);
+            }
             Logger.Log($"Initialising BassWasapi for device {wasapiDevice}...{(initialised ? "success!" : "FAILED")}");
 
             if (!initialised)
@@ -274,7 +331,13 @@ namespace osu.Framework.Threading
 
             BassWasapi.GetInfo(out var wasapiInfo);
             globalMixerHandle.Value = BassMix.CreateMixerStream(wasapiInfo.Frequency, wasapiInfo.Channels, BassFlags.MixerNonStop | BassFlags.Decode | BassFlags.Float);
-            BassWasapi.Start();
+            OutputTimeline.SetDevice(new OutputTimeline(wasapiInfo.Frequency, wasapiInfo.Channels, wasapiInfo.BufferLength) { SafePeriod = safePeriod });
+
+            if (globalMixerHandle.Value == 0 || !BassWasapi.Start())
+            {
+                freeWasapi();
+                return false;
+            }
 
             BassWasapi.SetNotify(wasapiNotifyProcedure);
             return true;
@@ -285,8 +348,9 @@ namespace osu.Framework.Threading
             if (globalMixerHandle.Value == null) return;
 
             // The mixer probably doesn't need to be recycled. Just keeping things sane for now.
-            Bass.StreamFree(globalMixerHandle.Value.Value);
             BassWasapi.Stop();
+            OutputTimeline.SetDevice(null);
+            Bass.StreamFree(globalMixerHandle.Value.Value);
             BassWasapi.Free();
             globalMixerHandle.Value = null;
         }
