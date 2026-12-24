@@ -53,33 +53,29 @@ namespace osu.Framework.Threading
         private static readonly GlobalStatistic<double> cpu_usage = GlobalStatistics.Get<double>("Audio", "Bass CPU%");
 
         private long frameCount;
-        private const LatencyMode outputOptions = LatencyMode.AudioBuffer | LatencyMode.RatePreparation;
+        private const LatencyMode deviceOptions = LatencyMode.AudioBuffer | LatencyMode.NegotiateOutput;
+        private const LatencyMode outputOptions = deviceOptions | LatencyMode.RatePreparation;
         private LatencyMode lastOutputOptions = LatencyLab.Mode & outputOptions;
 
         private void onNewFrame()
         {
-            // Only these two experiments change the device/mixer graph. Switching
-            // timing estimators keeps the same running device and warmed-up samples.
-            var selected = LatencyLab.Mode & outputOptions;
-            if (selected != lastOutputOptions)
+            if (wasapi != null)
             {
+                var selected = LatencyLab.Mode & outputOptions;
+                var changed = selected ^ lastOutputOptions;
+                bool restart = (changed & deviceOptions) != 0;
+                int? previous = globalMixerHandle.Value;
                 lastOutputOptions = selected;
-                safePeriod = false;
-                if (globalMixerHandle.Value != null)
-                {
-                    freeWasapi();
-                    initWasapi(lastWasapiDevice);
-                    updateAudioManagers();
-                }
-            }
+                if (restart)
+                    wasapi.Start(selected, LatencyLab.RequestedPeriodMs, Stopwatch.GetTimestamp());
+                else if ((selected & deviceOptions) != 0)
+                    wasapi.Update(Stopwatch.GetTimestamp(), LatencyLab.PlaybackActive);
 
-            if (LatencyLab.Has(LatencyMode.AudioBuffer) && !safePeriod && OutputTimeline.Device?.RecoveryRequested == true)
-            {
-                safePeriod = true;
-                Logger.Log("Repeated output gaps. Returning to the device's default period.", level: LogLevel.Important);
-                freeWasapi();
-                initWasapi(lastWasapiDevice);
-                updateAudioManagers();
+                if (wasapi.Current == null && (restart || previous != null))
+                    restoreBassOutput();
+
+                if (previous != globalMixerHandle.Value || (changed & LatencyMode.RatePreparation) != 0)
+                    updateAudioManagers();
             }
 
             if (frameCount++ % 1000 == 0)
@@ -150,9 +146,9 @@ namespace osu.Framework.Threading
 
         private WasapiProcedure? wasapiProcedure;
         private WasapiNotifyProcedure? wasapiNotifyProcedure;
-        private ScheduledDelegate? wasapiPendingRecoveryInit;
-        private bool safePeriod;
-        private int lastWasapiDevice;
+        private WasapiOutput? wasapi;
+        private int wasapiGeneration;
+        private (int Frequency, int Channels) mixerFormat;
 
         /// <summary>
         /// If a global mixer is being used, this will be the BASS handle for it.
@@ -165,11 +161,15 @@ namespace osu.Framework.Threading
             Debug.Assert(ThreadSafety.IsAudioThread);
             Trace.Assert(deviceId != -1); // The real device ID should always be used, as the -1 device has special cases which are hard to work with.
 
+            // Release our own exclusive stream before BASS opens its playback device.
+            if (wasapi?.IsExclusive == true)
+                freeWasapi();
+
             // Try to initialise the device, or request a re-initialise.
             if (!Bass.Init(deviceId, Flags: (DeviceInitFlags)128)) // 128 == BASS_DEVICE_REINIT
                 return false;
 
-            if (useExperimentalWasapi)
+            if (useExperimentalWasapi && deviceId != Bass.NoSoundDevice)
                 attemptWasapiInitialisation();
             else
                 freeWasapi();
@@ -184,13 +184,13 @@ namespace osu.Framework.Threading
 
             int selectedDevice = Bass.CurrentDevice;
 
+            freeWasapi();
+
             if (canSelectDevice(deviceId))
             {
                 Bass.CurrentDevice = deviceId;
                 Bass.Free();
             }
-
-            freeWasapi();
 
             if (selectedDevice != deviceId && canSelectDevice(selectedDevice))
                 Bass.CurrentDevice = selectedDevice;
@@ -212,49 +212,70 @@ namespace osu.Framework.Threading
             }
         }
 
-        private bool attemptWasapiInitialisation()
+        private void attemptWasapiInitialisation()
         {
             if (RuntimeInfo.OS != RuntimeInfo.Platform.Windows)
-                return false;
+                return;
 
             Logger.Log("Attempting local BassWasapi initialisation");
 
             int wasapiDevice = -1;
 
-            // WASAPI device indices don't match normal BASS devices.
-            // Each device is listed multiple times with each supported channel/frequency pair.
-            //
-            // Working backwards to find the correct device is how bass does things internally (see BassWasapi.GetBassDevice).
-            if (Bass.CurrentDevice > 0)
+            // BASS and WASAPI indices differ. Match the Windows endpoint ID for a named device.
+            // AudioManager enables BASS_CONFIG_DEV_DEFAULT, so index 1 follows Windows.
+            if (Bass.CurrentDevice > 1)
             {
                 string driver = Bass.GetDeviceInfo(Bass.CurrentDevice).Driver;
 
                 if (!string.IsNullOrEmpty(driver))
                 {
-                    // In the normal execution case, BassWasapi.GetDeviceInfo will return false as soon as we reach the end of devices.
-                    // This while condition is just a safety to avoid looping forever.
-                    // It's intentionally quite high because if a user has many audio devices, this list can get long.
-                    //
-                    // Retrieving device info here isn't free. In the future we may want to investigate a better method.
-                    while (wasapiDevice < 16384)
+                    // Guard against a driver failing to signal the end of the list.
+                    for (int index = 0; index < 16384; index++)
                     {
-                        if (!BassWasapi.GetDeviceInfo(++wasapiDevice, out WasapiDeviceInfo info))
+                        if (!BassWasapi.GetDeviceInfo(index, out WasapiDeviceInfo info))
                             break;
 
-                        if (info.ID == driver)
+                        if (info.IsEnabled && !info.IsInput && !info.IsLoopback && info.ID == driver)
+                        {
+                            wasapiDevice = index;
                             break;
+                        }
                     }
                 }
             }
 
             // To keep things in a sane state let's only keep one device initialised via wasapi.
             freeWasapi();
-            return initWasapi(wasapiDevice);
+            lastOutputOptions = LatencyLab.Mode & outputOptions;
+            wasapi = new WasapiOutput(wasapiDevice, openWasapi);
+            wasapi.Start(lastOutputOptions, LatencyLab.RequestedPeriodMs, Stopwatch.GetTimestamp());
+            if (wasapi.Current == null)
+                restoreBassOutput();
         }
 
-        private bool initWasapi(int wasapiDevice)
+        private OutputTimeline? openWasapi(WasapiRequest request)
         {
-            lastWasapiDevice = wasapiDevice;
+            // Playback can begin while Windows is opening the device or between buffer attempts.
+            static bool canStartExclusive() => LatencyLab.Has(LatencyMode.NegotiateOutput) && !LatencyLab.PlaybackActive;
+
+            float defaultPeriod = 0;
+
+            // Device indices can change between enumeration and the end of warmup.
+            // Verify the endpoint again before taking it away from other applications.
+            if (request.Exclusive)
+            {
+                if (!canStartExclusive() || !BassWasapi.GetDeviceInfo(request.Device, out var candidate) ||
+                    !candidate.IsEnabled || candidate.IsInput || candidate.IsLoopback || candidate.ID != OutputTimeline.Device?.Endpoint.Id)
+                    return null;
+
+                if (Bass.CurrentDevice == 1 ? !candidate.IsDefault : candidate.ID != Bass.GetDeviceInfo(Bass.CurrentDevice).Driver)
+                    return null;
+
+                defaultPeriod = (float)candidate.DefaultUpdatePeriod;
+            }
+
+            closeWasapiStream();
+
             // This is intentionally initialised inline and stored to a field.
             // If we don't do this, it gets GC'd away.
             wasapiProcedure ??= (buffer, length, _) =>
@@ -283,74 +304,125 @@ namespace osu.Framework.Threading
                 }
             };
 
-            wasapiNotifyProcedure ??= (notify, device, _) =>
+            wasapiNotifyProcedure ??= (notify, device, generation) =>
             {
-                // see https://www.un4seen.com/doc/#basswasapi/WASAPINOTIFYPROC.html
-                switch (notify)
+                if (notify is not (WasapiNotificationType.DefaultOutput or WasapiNotificationType.Fail or WasapiNotificationType.Disabled))
+                    return;
+
+                // Never free from a native callback. A delayed failure for a previous
+                // stream must not tear down its replacement, even on the same device.
+                Scheduler.Add(() =>
                 {
-                    case WasapiNotificationType.DefaultOutput:
-                        Logger.Log("Attempting BassWasapi reinitialisation after default output change");
-                        break;
-
-                    case WasapiNotificationType.Fail:
-                        Logger.Log("Attempting BassWasapi reinitialisation after initialisation failure");
-                        break;
-
-                    default:
+                    if (generation != wasapiGeneration || wasapi?.Current == null)
                         return;
-                }
 
-                // to note, when a failure occurs the notify procedure callback only occurs once, so there's
-                // no chance of this getting into a runaway reinitialisation loop.
-                //
-                // the schedule safety here is to avoid a double re-init as two threads are usually involved here.
-                wasapiPendingRecoveryInit?.Cancel();
-                wasapiPendingRecoveryInit = Scheduler.Add(() =>
-                {
-                    freeWasapi();
+                    // A pending profile switch will already reopen the selected endpoint.
+                    if (((LatencyLab.Mode ^ lastOutputOptions) & deviceOptions) != 0)
+                        return;
 
-                    if (initWasapi(device))
+                    int? previous = globalMixerHandle.Value;
+                    wasapi.DeviceChanged(device, notify == WasapiNotificationType.DefaultOutput, Stopwatch.GetTimestamp());
+                    if (wasapi.Current == null)
+                        restoreBassOutput();
+                    if (previous != globalMixerHandle.Value)
                         updateAudioManagers();
                 });
             };
 
-            const WasapiInitFlags flags = WasapiInitFlags.EventDriven | WasapiInitFlags.AutoFormat;
-            float period = LatencyLab.Has(LatencyMode.AudioBuffer) ? (safePeriod ? 0f : LatencyLab.RequestedPeriodMs / 1000f) : float.Epsilon;
-            bool initialised = BassWasapi.Init(wasapiDevice, Procedure: wasapiProcedure, Flags: flags, Buffer: 0f, Period: period);
-            if (!initialised && LatencyLab.Has(LatencyMode.AudioBuffer) && !safePeriod)
+            var flags = WasapiInitFlags.EventDriven | WasapiInitFlags.AutoFormat;
+            if (request.Exclusive)
+                flags |= WasapiInitFlags.Exclusive;
+            if (!request.TryInitialise(defaultPeriod, initialise))
+                return null;
+
+            (bool Success, Errors Error) initialise(float buffer)
             {
-                safePeriod = true;
-                initialised = BassWasapi.Init(wasapiDevice, Procedure: wasapiProcedure, Flags: flags, Buffer: 0f, Period: 0f);
-            }
-            Logger.Log($"Initialising BassWasapi for device {wasapiDevice}...{(initialised ? "success!" : "FAILED")}");
+                if (request.Exclusive && !canStartExclusive())
+                    return default;
 
-            if (!initialised)
-                return false;
-
-            BassWasapi.GetInfo(out var wasapiInfo);
-            globalMixerHandle.Value = BassMix.CreateMixerStream(wasapiInfo.Frequency, wasapiInfo.Channels, BassFlags.MixerNonStop | BassFlags.Decode | BassFlags.Float);
-            OutputTimeline.SetDevice(new OutputTimeline(wasapiInfo.Frequency, wasapiInfo.Channels));
-
-            if (globalMixerHandle.Value == 0 || !BassWasapi.Start())
-            {
-                freeWasapi();
-                return false;
+                bool success = BassWasapi.Init(request.Device, Procedure: wasapiProcedure, Flags: flags, Buffer: buffer, Period: request.Period);
+                return (success, success ? Errors.OK : Bass.LastError);
             }
 
-            BassWasapi.SetNotify(wasapiNotifyProcedure);
-            return true;
+            if (!BassWasapi.GetInfo(out var format) || format.Frequency <= 0 || format.Channels <= 0 ||
+                format.IsExclusive != request.Exclusive || !format.IsEventDriven)
+            {
+                BassWasapi.Free();
+                return null;
+            }
+
+            // Avoid discarding the active channel graph for a same-format period
+            // or share mode change. Rebuild only when the decode format changes.
+            if (globalMixerHandle.Value == null || mixerFormat != (format.Frequency, format.Channels))
+            {
+                freeGlobalMixer();
+                int handle = BassMix.CreateMixerStream(format.Frequency, format.Channels, BassFlags.MixerNonStop | BassFlags.Decode | BassFlags.Float);
+                if (handle == 0)
+                {
+                    BassWasapi.Free();
+                    return null;
+                }
+
+                mixerFormat = (format.Frequency, format.Channels);
+                globalMixerHandle.Value = handle;
+            }
+
+            int index = BassWasapi.CurrentDevice;
+            var endpoint = BassWasapi.GetDeviceInfo(index, out var info)
+                ? new WasapiEndpoint(index, info.ID, (float)info.MinimumUpdatePeriod)
+                : new WasapiEndpoint(index, null, 0);
+            var timeline = new OutputTimeline(format.Frequency, format.Channels)
+            {
+                Endpoint = endpoint,
+                Mode = request.Mode
+            };
+
+            OutputTimeline.SetDevice(timeline);
+            bool notifications = BassWasapi.SetNotify(wasapiNotifyProcedure, ++wasapiGeneration);
+            if ((request.Exclusive && (!notifications || !canStartExclusive())) || !BassWasapi.Start())
+            {
+                closeWasapiStream();
+                return null;
+            }
+
+            return timeline;
+        }
+
+        private void closeWasapiStream()
+        {
+            if (globalMixerHandle.Value == null || OutputTimeline.Device == null)
+                return;
+
+            wasapiGeneration++;
+            BassWasapi.SetNotify(null!);
+            BassWasapi.Stop();
+            OutputTimeline.SetDevice(null);
+            BassWasapi.Free();
+        }
+
+        private void freeGlobalMixer()
+        {
+            if (globalMixerHandle.Value is int handle)
+                Bass.StreamFree(handle);
+            globalMixerHandle.Value = null;
         }
 
         private void freeWasapi()
         {
-            if (globalMixerHandle.Value == null) return;
+            closeWasapiStream();
+            freeGlobalMixer();
+            wasapi = null;
+        }
 
-            // The mixer probably doesn't need to be recycled. Just keeping things sane for now.
-            BassWasapi.Stop();
-            OutputTimeline.SetDevice(null);
-            Bass.StreamFree(globalMixerHandle.Value.Value);
-            BassWasapi.Free();
-            globalMixerHandle.Value = null;
+        private void restoreBassOutput()
+        {
+            Logger.Log("WASAPI unavailable. Resuming BASS playback.", level: LogLevel.Important);
+            // Keep the controller so a later profile change can retry shared audio.
+            closeWasapiStream();
+            freeGlobalMixer();
+            // Windows can stop ordinary BASS playback when exclusive control is granted.
+            if (!Bass.Start())
+                Bass.Init(Bass.CurrentDevice, Flags: (DeviceInitFlags)128);
         }
 
         private void updateAudioManagers()

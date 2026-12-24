@@ -6,6 +6,17 @@ using System.Threading;
 
 namespace osu.Framework.Latency
 {
+    public enum OutputMode
+    {
+        Shared,
+        Comparing,
+        Exclusive,
+        SharedRefused,
+        SharedSlower,
+        SharedUnverified,
+        SharedRecovery
+    }
+
     public readonly record struct OutputBlock(long StartTicks, double BlockMs, double PaddingMs, bool Ready)
     {
         // Convert the end of the mixer's written block to its first frame. Without
@@ -25,12 +36,22 @@ namespace osu.Framework.Latency
     public sealed class OutputTimeline
     {
         private const LatencyMode measuredOutput = LatencyMode.DeviceDelay | LatencyMode.DetectPeriod | LatencyMode.FrameTimeline |
-                                                   LatencyMode.ConfirmJumps | LatencyMode.AudioBuffer | LatencyMode.RatePreparation | LatencyMode.ScheduledSamples;
+                                                   LatencyMode.ConfirmJumps | LatencyMode.AudioBuffer | LatencyMode.RatePreparation | LatencyMode.ScheduledSamples |
+                                                   LatencyMode.NegotiateOutput | LatencyMode.ScheduleKeysounds;
 
         public static bool Measuring => (LatencyLab.Mode & measuredOutput) != 0 || TimingStatistics.Enabled;
         public static OutputTimeline? Device => Volatile.Read(ref device);
         private static OutputTimeline? device;
         internal static void SetDevice(OutputTimeline? value) => Volatile.Write(ref device, value);
+
+        internal WasapiEndpoint Endpoint { get; init; }
+
+        private volatile OutputMode mode;
+        public OutputMode Mode
+        {
+            get => mode;
+            internal set => mode = value;
+        }
 
         private readonly double ticksPerFrame;
         private readonly int bytesPerFrame;

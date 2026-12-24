@@ -110,16 +110,26 @@ namespace osu.Game.Overlays.Settings.Sections
             var device = OutputTimeline.Device;
             if (device == null)
             {
-                audio.Text = "Turn off legacy audio to measure the Windows audio buffer.";
+                audio.Text = "Measuring the audio buffer requires a supported Windows device with legacy audio off.";
                 return;
             }
 
             string period = device.DetectedPeriodMs is double ms ? $"{ms:0.##} ms" : "measuring";
             var block = device.Snapshot;
             string queue = block.Ready ? $"{block.PaddingMs:0.##} ms" : "measuring";
+            string mode = device.Mode switch
+            {
+                OutputMode.Exclusive => "Exclusive",
+                OutputMode.Comparing => "Comparing shared and exclusive",
+                OutputMode.SharedRefused => "Shared (exclusive unavailable)",
+                OutputMode.SharedSlower => "Shared (no clear improvement)",
+                OutputMode.SharedUnverified => "Shared (no reliable comparison)",
+                OutputMode.SharedRecovery => "Shared (output recovered)",
+                _ => "Shared"
+            };
             audio.Text = !OutputTimeline.Measuring || block.StartTicks == 0
-                ? $"WASAPI · {device.Frequency:N0} Hz"
-                : $"WASAPI · Buffer {period} · Queue {queue}";
+                ? $"WASAPI · {mode} · {device.Frequency:N0} Hz"
+                : $"WASAPI · {mode} · Buffer {period} · Queue {queue}";
         }
 
         private sealed partial class PresetDropdown(IReadOnlyDictionary<LatencyMode, string> names) : FormDropdown<LatencyMode>
