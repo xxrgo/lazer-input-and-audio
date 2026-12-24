@@ -300,6 +300,8 @@ namespace osu.Game
             dependencies.Cache(onlineAssetStore = new OnlineAssetCachingStore(Host, realm));
 
             dependencies.CacheAs(LocalConfig);
+            if (OperatingSystem.IsWindows())
+                dependencies.CacheAs(new LatencyProfiles(LocalConfig));
             dependencies.CacheAs<IGameplaySettings>(LocalConfig);
 
             InitialiseFonts();

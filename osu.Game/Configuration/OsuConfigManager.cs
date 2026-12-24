@@ -37,6 +37,10 @@ namespace osu.Game.Configuration
 
         protected override void InitialiseDefaults()
         {
+            SetDefault(OsuSetting.InputTimingA, 0, 0, (int)Framework.Latency.LatencyMode.All);
+            SetDefault(OsuSetting.InputTimingB, (int)LatencyProfiles.Combined, 0, (int)Framework.Latency.LatencyMode.All);
+            SetDefault(OsuSetting.UseInputTimingB, false);
+
             // UI/selection defaults
             SetDefault(OsuSetting.Ruleset, string.Empty);
             SetDefault(OsuSetting.Skin, SkinInfo.ARGON_SKIN.ToString());
@@ -502,5 +506,9 @@ namespace osu.Game.Configuration
         /// Whether festivities such as christmas are applied to the game.
         /// </summary>
         FestiveTheming,
+
+        InputTimingA,
+        InputTimingB,
+        UseInputTimingB,
     }
 }

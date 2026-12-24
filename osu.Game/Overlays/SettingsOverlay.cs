@@ -17,6 +17,7 @@ using osu.Game.Localisation;
 using osu.Game.Overlays.Settings;
 using osu.Game.Overlays.Settings.Sections;
 using osu.Game.Overlays.Settings.Sections.Input;
+using osu.Game.Configuration;
 using osu.Game.Rulesets;
 using osuTK.Graphics;
 
@@ -68,7 +69,7 @@ namespace osu.Game.Overlays
         protected override float ExpandedPosition => lastOpenedSubPanel?.State.Value == Visibility.Visible ? -PANEL_WIDTH : base.ExpandedPosition;
 
         [BackgroundDependencyLoader]
-        private void load(RulesetStore rulesets)
+        private void load(RulesetStore rulesets, LatencyProfiles? profiles)
         {
             var sections = new List<SettingsSection>
             {
@@ -79,6 +80,9 @@ namespace osu.Game.Overlays
                 new UserInterfaceSection(),
                 new GameplaySection()
             };
+
+            if (profiles != null)
+                sections.Insert(1, new LatencySection(profiles));
 
             foreach (Ruleset ruleset in rulesets.AvailableRulesets.Select(info => info.CreateInstance()))
             {
