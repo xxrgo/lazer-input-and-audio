@@ -128,6 +128,38 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(File.ReadAllText(reopened.GetFullPath("files/test-map.osu")), Is.EqualTo("osu file format v14"));
         }
 
+        [Test]
+        public void OlderClientsOnlyReadOptionsTheyUnderstand()
+        {
+            const LatencyMode previous = LatencyMode.EventTime;
+            const LatencyMode additions = LatencyMode.All & ~((LatencyMode)((int)LatencyMode.DirectHitsounds - 1));
+            const LatencyMode setup = previous | additions;
+            using (var config = new OsuConfigManager(storage))
+            {
+                var profiles = new LatencyProfiles(config);
+                profiles.Select(setup);
+                Assert.That(config.Get<int>(OsuSetting.InputTimingSelection), Is.EqualTo((int)previous));
+                Assert.That(config.Get<int>(OsuSetting.InputTimingSaved), Is.EqualTo((int)previous));
+                config.Save();
+            }
+
+            using (var config = new OsuConfigManager(storage))
+            {
+                var reloaded = new LatencyProfiles(config);
+                Assert.That(reloaded.Selected, Is.EqualTo(setup));
+                reloaded.Compare();
+                Assert.That(config.Get<int>(OsuSetting.InputTimingSelection), Is.Zero);
+                config.Save();
+            }
+
+            using var saved = new OsuConfigManager(storage);
+            var stock = new LatencyProfiles(saved);
+            Assert.That(stock.Selected, Is.EqualTo(LatencyMode.Stock));
+            stock.Compare();
+            Assert.That(stock.Selected, Is.EqualTo(setup));
+            Assert.That(stock.Selected.HasFlag(LatencyMode.NegotiateOutput), Is.False);
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void PreviousSetupsArePreserved(bool useB)

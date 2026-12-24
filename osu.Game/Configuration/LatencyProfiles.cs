@@ -15,6 +15,11 @@ namespace osu.Game.Configuration
 
         public const LatencyMode Combined = InputOnly | AudioTiming;
 
+        // Playtest 3 clamps larger values to all 25 bits set, enabling exclusive
+        // output on downgrade. Store subsequent options in separate config keys.
+        private const LatencyMode playtest3_options = (LatencyMode)((1 << 25) - 1);
+        private const LatencyMode later_options = LatencyMode.All & ~playtest3_options;
+
         private readonly OsuConfigManager config;
         private object? player;
 
@@ -54,8 +59,8 @@ namespace osu.Game.Configuration
             }
             else
             {
-                Selected = (LatencyMode)selection;
-                Saved = (LatencyMode)config.Get<int>(OsuSetting.InputTimingSaved);
+                Selected = (LatencyMode)selection | ((LatencyMode)config.Get<int>(OsuSetting.InputTimingExtraSelection) & later_options);
+                Saved = (LatencyMode)config.Get<int>(OsuSetting.InputTimingSaved) | ((LatencyMode)config.Get<int>(OsuSetting.InputTimingExtraSaved) & later_options);
             }
 
             if (Selected != LatencyMode.Stock)
@@ -75,8 +80,10 @@ namespace osu.Game.Configuration
             if (mode != LatencyMode.Stock)
                 Saved = mode;
 
-            config.SetValue(OsuSetting.InputTimingSaved, (int)Saved);
-            config.SetValue(OsuSetting.InputTimingSelection, (int)Selected);
+            config.SetValue(OsuSetting.InputTimingSaved, (int)(Saved & playtest3_options));
+            config.SetValue(OsuSetting.InputTimingSelection, (int)(Selected & playtest3_options));
+            config.SetValue(OsuSetting.InputTimingExtraSaved, (int)(Saved & later_options));
+            config.SetValue(OsuSetting.InputTimingExtraSelection, (int)(Selected & later_options));
             changed();
         }
 

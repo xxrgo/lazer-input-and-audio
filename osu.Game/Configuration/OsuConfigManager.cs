@@ -42,6 +42,8 @@ namespace osu.Game.Configuration
             SetDefault(OsuSetting.UseInputTimingB, false);
             SetDefault(OsuSetting.InputTimingSelection, -1, -1, (int)Framework.Latency.LatencyMode.All);
             SetDefault(OsuSetting.InputTimingSaved, (int)LatencyProfiles.Combined, 0, (int)Framework.Latency.LatencyMode.All);
+            SetDefault(OsuSetting.InputTimingExtraSelection, 0, 0);
+            SetDefault(OsuSetting.InputTimingExtraSaved, 0, 0);
 
             // UI/selection defaults
             SetDefault(OsuSetting.Ruleset, string.Empty);
@@ -514,5 +516,7 @@ namespace osu.Game.Configuration
         UseInputTimingB,
         InputTimingSelection,
         InputTimingSaved,
+        InputTimingExtraSelection,
+        InputTimingExtraSaved,
     }
 }
