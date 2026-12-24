@@ -9,6 +9,7 @@ using osu.Framework.Graphics;
 using osu.Framework.Input.Events;
 using osu.Framework.Input.StateChanges;
 using osu.Framework.Input.States;
+using osu.Framework.Latency;
 using osuTK;
 using osuTK.Input;
 using JoystickState = osu.Framework.Input.States.JoystickState;
@@ -48,6 +49,7 @@ namespace osu.Framework.Input
         }
 
         private InputManager? parentInputManager;
+        protected InputManager? ParentInputManager => parentInputManager;
 
         protected override void LoadComplete()
         {
@@ -229,32 +231,46 @@ namespace osu.Framework.Input
 
         private void syncReleasedInputs()
         {
-            if (parentInputManager == null)
+            if (parentInputManager != null)
+                SyncReleasedInputs(parentInputManager.CurrentState, CurrentState, this);
+        }
+
+        internal static void SyncReleasedInputs(InputState? parentState, InputState local, IInputStateChangeHandler handler)
+        {
+            // Only missing releases matter here. Extra keys on the parent may
+            // have been intercepted. Don't build change lists for held notes.
+            if (LatencyLab.Current?.Has(LatencyMode.ReduceGameplayWork) == true &&
+                local.Keyboard.Keys.AllPressedIn(parentState?.Keyboard.Keys) &&
+                local.Mouse.Buttons.AllPressedIn(parentState?.Mouse.Buttons) &&
+                local.Touch.ActiveSources.AllPressedIn(parentState?.Touch.ActiveSources) &&
+                local.Joystick.Buttons.AllPressedIn(parentState?.Joystick.Buttons) &&
+                local.Midi.Keys.AllPressedIn(parentState?.Midi.Keys) &&
+                local.Tablet.PenButtons.AllPressedIn(parentState?.Tablet.PenButtons) &&
+                local.Tablet.AuxiliaryButtons.AllPressedIn(parentState?.Tablet.AuxiliaryButtons))
                 return;
 
-            var parentState = parentInputManager.CurrentState;
-            var mouseDiff = (parentState?.Mouse?.Buttons ?? new ButtonStates<MouseButton>()).EnumerateDifference(CurrentState.Mouse.Buttons);
-            var keyDiff = (parentState?.Keyboard.Keys ?? new ButtonStates<Key>()).EnumerateDifference(CurrentState.Keyboard.Keys);
-            var touchDiff = (parentState?.Touch ?? new TouchState()).EnumerateDifference(CurrentState.Touch);
-            var joyButtonDiff = (parentState?.Joystick?.Buttons ?? new ButtonStates<JoystickButton>()).EnumerateDifference(CurrentState.Joystick.Buttons);
-            var midiDiff = (parentState?.Midi?.Keys ?? new ButtonStates<MidiKey>()).EnumerateDifference(CurrentState.Midi.Keys);
-            var tabletPenDiff = (parentState?.Tablet?.PenButtons ?? new ButtonStates<TabletPenButton>()).EnumerateDifference(CurrentState.Tablet.PenButtons);
-            var tabletAuxiliaryDiff = (parentState?.Tablet?.AuxiliaryButtons ?? new ButtonStates<TabletAuxiliaryButton>()).EnumerateDifference(CurrentState.Tablet.AuxiliaryButtons);
+            var mouseDiff = (parentState?.Mouse?.Buttons ?? new ButtonStates<MouseButton>()).EnumerateDifference(local.Mouse.Buttons);
+            var keyDiff = (parentState?.Keyboard.Keys ?? new ButtonStates<Key>()).EnumerateDifference(local.Keyboard.Keys);
+            var touchDiff = (parentState?.Touch ?? new TouchState()).EnumerateDifference(local.Touch);
+            var joyButtonDiff = (parentState?.Joystick?.Buttons ?? new ButtonStates<JoystickButton>()).EnumerateDifference(local.Joystick.Buttons);
+            var midiDiff = (parentState?.Midi?.Keys ?? new ButtonStates<MidiKey>()).EnumerateDifference(local.Midi.Keys);
+            var tabletPenDiff = (parentState?.Tablet?.PenButtons ?? new ButtonStates<TabletPenButton>()).EnumerateDifference(local.Tablet.PenButtons);
+            var tabletAuxiliaryDiff = (parentState?.Tablet?.AuxiliaryButtons ?? new ButtonStates<TabletAuxiliaryButton>()).EnumerateDifference(local.Tablet.AuxiliaryButtons);
 
             if (mouseDiff.Released.Length > 0)
-                new MouseButtonInput(mouseDiff.Released.Select(button => new ButtonInputEntry<MouseButton>(button, false))).Apply(CurrentState, this);
+                new MouseButtonInput(mouseDiff.Released.Select(button => new ButtonInputEntry<MouseButton>(button, false))).Apply(local, handler);
             foreach (var key in keyDiff.Released)
-                new KeyboardKeyInput(key, false).Apply(CurrentState, this);
+                new KeyboardKeyInput(key, false).Apply(local, handler);
             if (touchDiff.deactivated.Length > 0)
-                new TouchInput(touchDiff.deactivated, false).Apply(CurrentState, this);
+                new TouchInput(touchDiff.deactivated, false).Apply(local, handler);
             foreach (var button in joyButtonDiff.Released)
-                new JoystickButtonInput(button, false).Apply(CurrentState, this);
+                new JoystickButtonInput(button, false).Apply(local, handler);
             foreach (var key in midiDiff.Released)
-                new MidiKeyInput(key, parentState?.Midi?.Velocities.GetValueOrDefault(key) ?? 0, false).Apply(CurrentState, this);
+                new MidiKeyInput(key, parentState?.Midi?.Velocities.GetValueOrDefault(key) ?? 0, false).Apply(local, handler);
             foreach (var button in tabletPenDiff.Released)
-                new TabletPenButtonInput(button, false).Apply(CurrentState, this);
+                new TabletPenButtonInput(button, false).Apply(local, handler);
             foreach (var button in tabletAuxiliaryDiff.Released)
-                new TabletAuxiliaryButtonInput(button, false).Apply(CurrentState, this);
+                new TabletAuxiliaryButtonInput(button, false).Apply(local, handler);
         }
 
         private void syncJoystickAxes()

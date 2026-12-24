@@ -14,6 +14,7 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Effects;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Graphics.Sprites;
+using osu.Framework.Latency;
 using osu.Framework.Localisation;
 using osu.Framework.Logging;
 using osu.Framework.Threading;
@@ -166,7 +167,23 @@ namespace osu.Game.Overlays
 
         public override bool IsPresent =>
             // Delegate presence as we need to consider the toast tray in addition to the main overlay.
-            State.Value == Visibility.Visible || mainContent.IsPresent || toastTray.IsPresent || postScheduler.HasPendingTasks || criticalPostScheduler.HasPendingTasks;
+            State.Value == Visibility.Visible || mainContent.IsPresent || toastTray.IsPresent || HasRunnableWork;
+
+        // Ordinary posts stay queued while overlays are disabled. Keep the overlay's own scheduler
+        // running for close callbacks and the delayed re-enable when leaving gameplay.
+        internal bool HasRunnableWork
+        {
+            get
+            {
+                if (criticalPostScheduler.HasPendingTasks)
+                    return true;
+
+                if (LatencyLab.Current?.Has(LatencyMode.ReduceGameplayWork) == true && OverlayActivationMode.Value == OverlayActivation.Disabled)
+                    return Scheduler.HasPendingTasks;
+
+                return postScheduler.HasPendingTasks;
+            }
+        }
 
         private bool processingPosts = true;
 

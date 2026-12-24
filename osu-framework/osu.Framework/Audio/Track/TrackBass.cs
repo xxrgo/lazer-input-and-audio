@@ -347,6 +347,7 @@ namespace osu.Framework.Audio.Track
             Debug.Assert(CanPerformInline);
 
             var output = OutputTimeline.Device;
+            bool guardPair = LatencyLab.Has(LatencyMode.FrameTimeline | LatencyMode.HoldClockOnGap);
             int generation = output?.MixGeneration ?? 0;
             long bytePosition = bassMixer.ChannelGetPosition(this);
 
@@ -354,8 +355,31 @@ namespace osu.Framework.Audio.Track
             // See https://www.un4seen.com/forum/?msg=142145.
             if (bytePosition != -1)
             {
+                // Keep conversion outside the guarded read. A callback that starts
+                // during conversion cannot invalidate an already paired position.
+                OutputBlock block = default;
+                bool paired = guardPair && output != null && output.TryMatch(generation, out block);
                 double ms = Bass.ChannelBytes2Seconds(activeStream, bytePosition) * 1000;
-                if (output != null && output.TryMatch(generation, out var block))
+                if (output != null && guardPair && !paired)
+                {
+                    // Only retry a completed mix. A newer block requires a new
+                    // position read too. Never wait for an in-progress callback.
+                    int retry = output.MixGeneration;
+                    block = default;
+                    if (retry != generation && (retry & 1) == 0)
+                    {
+                        long position = bassMixer.ChannelGetPosition(this);
+                        if (position != -1 && output.TryMatch(retry, out var matched))
+                        {
+                            ms = Bass.ChannelBytes2Seconds(activeStream, position) * 1000;
+                            block = matched;
+                        }
+                    }
+                }
+
+                // Publish failed matches too in gap mode so a repeated position
+                // can't inherit the previous read's stamp.
+                if (output != null && (guardPair || output.TryMatch(generation, out block)))
                 {
                     int next = unchecked(stampVersion + 1);
                     stamps[next & 1] = (output, block, ms);
@@ -368,6 +392,7 @@ namespace osu.Framework.Audio.Track
         private readonly (OutputTimeline? Device, OutputBlock Block, double Time)[] stamps = new (OutputTimeline?, OutputBlock, double)[2];
         private int stampVersion;
         private long transportChangedAt;
+        internal long TransportChangedAt => Volatile.Read(ref transportChangedAt);
 
         private void markTransportChange() => Volatile.Write(ref transportChangedAt, Stopwatch.GetTimestamp());
 
@@ -379,7 +404,7 @@ namespace osu.Framework.Audio.Track
             // Mixer time can change synchronously on seek. Do not project the
             // new position from a block that still belonged to the old play.
             return version == Volatile.Read(ref stampVersion) && stamp.Device == output && stamp.Time == time &&
-                   stamp.Block.StartTicks > Volatile.Read(ref transportChangedAt)
+                   stamp.Block.StartTicks > TransportChangedAt
                 ? stamp.Block : default;
         }
 

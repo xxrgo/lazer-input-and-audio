@@ -90,7 +90,7 @@ namespace osu.Game.Rulesets.Osu.UI
                 for (int j = 0; j <= previous; j++)
                     judged[j] = true;
                 judged[i] = true;
-                return new Decision(target.Object, button.Time, result);
+                return target.At(button.Time, result);
             }
 
             return null;

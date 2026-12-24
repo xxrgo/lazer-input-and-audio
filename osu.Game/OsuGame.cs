@@ -29,6 +29,7 @@ using osu.Framework.Input.Events;
 using osu.Framework.Input.Handlers.Mouse;
 using osu.Framework.Input.Handlers.Pen;
 using osu.Framework.Input.Handlers.Tablet;
+using osu.Framework.Latency;
 using osu.Framework.Localisation;
 using osu.Framework.Logging;
 using osu.Framework.Platform;
@@ -1783,8 +1784,20 @@ namespace osu.Game
         {
             base.UpdateAfterChildren();
 
+            updateScreenOffsets();
+            GlobalCursorDisplay.ShowCursor = (ScreenStack.CurrentScreen as IOsuScreen)?.CursorVisible ?? false;
+        }
+
+        private void updateScreenOffsets()
+        {
             float toolbarOffset = (Toolbar?.Position.Y ?? 0) + (Toolbar?.DrawHeight ?? 0);
             float footerOffset = ScreenFooter.DrawHeight * (1 - (ScreenFooter.Y / ScreenFooterButton.HEIGHT));
+
+            // Disabled overlays cannot open. Finish any closing transitions, including the last padding change.
+            if (LatencyLab.Current?.Has(LatencyMode.ReduceGameplayWork) == true
+                && OverlayActivationMode.Value == OverlayActivation.Disabled && horizontalOffsetAdjust == 0
+                && toolbarOffset == ScreenOffsetContainer.Padding.Top && footerOffset == mainContentFooterPaddingContainer.Padding.Bottom)
+                return;
 
             ScreenOffsetContainer.Padding = new MarginPadding { Top = toolbarOffset };
             overlayOffsetContainer.Padding = new MarginPadding { Top = toolbarOffset };
@@ -1794,8 +1807,6 @@ namespace osu.Game
             footerContainer.Padding = new MarginPadding { Bottom = -footerOffset };
 
             adjustGlobalScreenOffset();
-
-            GlobalCursorDisplay.ShowCursor = (ScreenStack.CurrentScreen as IOsuScreen)?.CursorVisible ?? false;
         }
 
         private float horizontalOffsetAdjust;

@@ -127,6 +127,8 @@ namespace osu.Game.Skinning
                 Play();
         }
 
+        internal void FlushSampleChanges() => FlushPendingSkinChanges();
+
         /// <summary>
         /// Plays the sample.
         /// </summary>
@@ -140,7 +142,12 @@ namespace osu.Game.Skinning
             activeChannel = Sample.GetChannel();
             activeChannel.Looping = Looping;
             activeChannel.Play();
+            Played = true;
+        }
 
+        internal void Adopt(SampleChannel channel)
+        {
+            activeChannel = channel;
             Played = true;
         }
 

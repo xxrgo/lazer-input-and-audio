@@ -129,7 +129,11 @@ namespace osu.Framework.Audio.Sample
             bassAmplitudeProcessor?.Update();
         }
 
-        public override void Play()
+        public override void Play() => playSample(null);
+
+        internal void PlayDirect(DirectHitsound direct) => playSample(direct);
+
+        private void playSample(DirectHitsound? direct)
         {
             // Check if this channel is disposed first to not set enqueuedPlaybackStart to true, as it makes Playing true.
             ObjectDisposedException.ThrowIf(IsDisposed, this);
@@ -144,9 +148,16 @@ namespace osu.Framework.Audio.Sample
 
             long target = SampleTiming.Target;
             var play = LatencyLab.Current;
-            long ticks = play?.Statistics == null ? 0 : play.EventTicks;
+            long ticks = play?.Statistics == null ? 0 : direct?.Ticks ?? play.EventTicks;
             EnqueueAction(() =>
             {
+                if (direct?.Cancelled == true)
+                {
+                    userRequestedPlay = false;
+                    enqueuedPlaybackStart = false;
+                    return;
+                }
+
                 if (target != 0)
                 {
                     // A seek or pause may have cancelled this start while queued.
@@ -178,7 +189,7 @@ namespace osu.Framework.Audio.Sample
                 enqueuedPlaybackStart = false;
             });
 
-            if (LatencyLab.Has(LatencyMode.ImmediateSamples) && (LatencyLab.Current != null || target != 0))
+            if (direct == null && LatencyLab.Has(LatencyMode.ImmediateSamples) && (LatencyLab.Current != null || target != 0))
                 SampleTiming.Wake.Set();
         }
 

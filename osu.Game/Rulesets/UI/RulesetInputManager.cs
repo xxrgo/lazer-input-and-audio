@@ -36,6 +36,10 @@ namespace osu.Game.Rulesets.UI
         internal IEnumerable<IKeyBinding> GameplayBindings => ((RulesetKeyBindingContainer)KeyBindingContainer).Mappings;
         internal bool MouseDisabled => mouseDisabled.Value;
 
+        internal bool AllowsDirectHitsounds =>
+            UseParentInput && IsAlive && IsPresent && Recorder != null && ReplayInputHandler == null &&
+            FocusedDrawable == null && ParentInputManager is { FocusedDrawable: null };
+
         [Resolved]
         private ScoreProcessor? scoreProcessor { get; set; }
 

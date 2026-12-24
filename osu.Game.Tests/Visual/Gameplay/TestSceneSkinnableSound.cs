@@ -12,6 +12,7 @@ using osu.Framework.Graphics;
 using osu.Framework.Graphics.Audio;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Textures;
+using osu.Framework.Latency;
 using osu.Framework.Testing;
 using osu.Game.Audio;
 using osu.Game.Skinning;
@@ -146,6 +147,50 @@ namespace osu.Game.Tests.Visual.Gameplay
 
             AddWaitStep("wait a bit", 5);
             AddAssert("new sample not played", () => !skinnableSound.IsPlaying);
+        }
+
+        [Test]
+        public void PreparedTapFollowsSkinChangesPauseAndReuse()
+        {
+            int oldStarts = 0;
+            int newStarts = 0;
+            AddStep("install virtual layer", () =>
+            {
+                skinSource.OverridingSample = new SampleVirtual { OnPlay = _ => oldStarts++ };
+                skinSource.TriggerSourceChanged();
+            });
+            AddStep("replace a prepared layer before the next frame", () =>
+            {
+                var old = skinnableSound.PrepareDirect(0);
+                Assert.That(old, Is.Not.Null);
+                var play = new GameplayTimeline(LatencyMode.DirectHitsounds, default, default);
+                Assert.That(old!.Reserve(play, default), Is.True);
+                skinSource.OverridingSample = new SampleVirtual { OnPlay = _ => newStarts++ };
+                skinSource.TriggerSourceChanged();
+                old.Start();
+                Assert.That(oldStarts, Is.Zero);
+                var current = skinnableSound.PrepareDirect(0.25);
+                Assert.That(old.Cancelled, Is.True);
+                Assert.That(current, Is.Not.Null.And.Not.SameAs(old));
+                Assert.That(current!.Reserve(play, default), Is.True);
+                current.Start();
+                Assert.That(oldStarts, Is.Zero);
+                Assert.That(newStarts, Is.EqualTo(1));
+                skinSource.SamplePlaybackDisabled.Value = true;
+                Assert.That(current.Cancelled, Is.True);
+                Assert.That(skinnableSound.PrepareDirect(0), Is.Null);
+                play.Close();
+            });
+            AddStep("reuse for a new note", () =>
+            {
+                skinSource.SamplePlaybackDisabled.Value = false;
+                var next = skinnableSound.PrepareDirect(0);
+                Assert.That(next, Is.Not.Null);
+                skinnableSound.ClearSamples();
+                Assert.That(next!.Cancelled, Is.True);
+                Assert.That(oldStarts, Is.Zero);
+                Assert.That(newStarts, Is.EqualTo(1));
+            });
         }
 
         [Cached(typeof(ISkinSource))]

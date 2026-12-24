@@ -51,6 +51,9 @@ namespace osu.Framework.Input.States
 
         public bool HasAnyButtonPressed => pressedButtons.Count > 0;
 
+        internal bool AllPressedIn(ButtonStates<TButton>? other) =>
+            !HasAnyButtonPressed || (other != null && pressedButtons.IsSubsetOf(other.pressedButtons));
+
         /// <summary>
         /// Enumerates the differences between ourselves and a previous <see cref="ButtonStates{TButton}"/>.
         /// </summary>

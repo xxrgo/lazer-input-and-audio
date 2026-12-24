@@ -13,6 +13,7 @@ using osu.Framework.Development;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Transforms;
+using osu.Framework.Latency;
 using osu.Framework.Threading;
 using osu.Game.Overlays.OSD;
 using osuTK;
@@ -29,6 +30,10 @@ namespace osu.Game.Overlays
 
         private const float height = 110;
         private const float height_contracted = height * 0.9f;
+
+        // Display() queues work on this container. Keep updating through the first frame of a fade from zero.
+        public override bool IsPresent => base.IsPresent && (LatencyLab.Current?.Has(LatencyMode.ReduceGameplayWork) != true ||
+                                                             box.Alpha > 0 || fadeIn != null || Scheduler.HasPendingTasks);
 
         public OnScreenDisplay()
         {

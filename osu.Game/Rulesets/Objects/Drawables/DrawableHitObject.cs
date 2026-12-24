@@ -14,6 +14,7 @@ using osu.Framework.Extensions.ListExtensions;
 using osu.Framework.Extensions.ObjectExtensions;
 using osu.Framework.Extensions.TypeExtensions;
 using osu.Framework.Graphics;
+using osu.Framework.Latency;
 using osu.Framework.Lists;
 using osu.Framework.Utils;
 using osu.Game.Audio;
@@ -608,6 +609,9 @@ namespace osu.Game.Rulesets.Objects.Drawables
             // Balance is very hard to perceive in small increments anyways.
             return Math.Round(returnedValue, 2);
         }
+
+        internal DirectHitsound PrepareDirectHitsound()
+            => samplesLoaded && Samples != null ? Samples.PrepareDirect(CalculateSamplePlaybackBalance(SamplePlaybackPosition)) : null;
 
         /// <summary>
         /// Plays all the hit sounds for this <see cref="DrawableHitObject"/>.

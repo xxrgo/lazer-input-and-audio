@@ -51,7 +51,8 @@ namespace osu.Game.Tests.NonVisual
         public void ExperimentalOptionsAreOptInAndSurviveComparison()
         {
             const LatencyMode mix = LatencyMode.IndependentJudgement | LatencyMode.MultimediaScheduling |
-                                    LatencyMode.NegotiateOutput | LatencyMode.PreloadSamples | LatencyMode.ScheduleKeysounds;
+                                    LatencyMode.NegotiateOutput | LatencyMode.PreloadSamples | LatencyMode.ScheduleKeysounds |
+                                    LatencyMode.DirectHitsounds | LatencyMode.HoldClockOnGap | LatencyMode.ReduceGameplayWork;
             using (var config = new OsuConfigManager(storage))
             {
                 var profiles = new LatencyProfiles(config);

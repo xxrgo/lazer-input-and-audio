@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -62,16 +63,24 @@ namespace osu.Game.Tests.NonVisual
         private readonly List<JudgementResult> results = [];
         private int reverts;
         private LatencyMode? restoreMode;
-        private readonly List<string> playedSamples = [];
+        private readonly ConcurrentQueue<string> playedSamples = new ConcurrentQueue<string>();
+        private readonly ConcurrentQueue<int> playbackThreads = new ConcurrentQueue<int>();
 
         [Resolved]
         private ISkinSource skin { get; set; } = null!;
 
-        private sealed class CountingSkin(ISkin source, List<string> starts) : SkinTransformer(source)
+        private sealed class CountingSkin(ISkin source, ConcurrentQueue<string> starts, ConcurrentQueue<int> threads) : SkinTransformer(source)
         {
             public override ISample GetSample(ISampleInfo sampleInfo) =>
                 sampleInfo is HitSampleInfo hit
-                    ? new SampleVirtual { OnPlay = _ => starts.Add(hit.Name) }
+                    ? new SampleVirtual
+                    {
+                        OnPlay = _ =>
+                        {
+                            threads.Enqueue(Environment.CurrentManagedThreadId);
+                            starts.Enqueue(hit.Name);
+                        }
+                    }
                     : new SampleVirtual();
         }
 
@@ -85,6 +94,7 @@ namespace osu.Game.Tests.NonVisual
                 results.Clear();
                 reverts = 0;
                 playedSamples.Clear();
+                playbackThreads.Clear();
                 Ruleset.Value = map.BeatmapInfo.Ruleset;
                 var ruleset = Ruleset.Value.CreateInstance();
                 foreach (var obj in map.HitObjects)
@@ -102,7 +112,7 @@ namespace osu.Game.Tests.NonVisual
                 {
                     Clock = new FramedClock(manual),
                     RelativeSizeAxes = Axes.Both,
-                    Children = [processor, new SkinProvidingContainer(new CountingSkin(skin, playedSamples)) { Child = drawable }]
+                    Children = [processor, new SkinProvidingContainer(new CountingSkin(skin, playedSamples, playbackThreads)) { Child = drawable }]
                 };
             });
             AddUntilStep("objects active", () => drawable.Playfield.AllHitObjects.Any() && drawable.FrameStableClock.CurrentTime == 900);

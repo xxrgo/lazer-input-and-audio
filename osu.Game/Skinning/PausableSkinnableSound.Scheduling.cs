@@ -115,17 +115,21 @@ namespace osu.Game.Skinning
                 Stop();
         }
 
-        internal override void OnSamplesChanging() => cancelScheduledSample();
+        internal override void OnSamplesChanging()
+        {
+            cancelDirect();
+            cancelScheduledSample();
+        }
 
         protected override void SkinChanged(ISkinSource skin)
         {
-            cancelScheduledSample();
+            OnSamplesChanging();
             base.SkinChanged(skin);
         }
 
         protected override void Dispose(bool isDisposing)
         {
-            cancelScheduledSample();
+            OnSamplesChanging();
             base.Dispose(isDisposing);
         }
     }

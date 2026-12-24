@@ -82,10 +82,20 @@ namespace osu.Framework.Timing
         private MusicFollower follower;
         private OutputTimeline? lastDevice;
         private LatencyMode lastMode;
+        private const LatencyMode gap_mode = LatencyMode.FrameTimeline | LatencyMode.HoldClockOnGap;
+        private OutputBlock lastPair;
+        private double lastRate;
+        private long lastTransport;
+        private long ignoreThrough;
+        private bool lostPairs;
 
         public void ResetOutputTracking()
         {
             follower.Reset();
+            lastPair = default;
+            lostPairs = false;
+            lastRate = 0;
+            ignoreThrough = 0;
             SourceBlock = default;
             if ((OutputMode & (LatencyMode.MusicClock | LatencyMode.FrameTimeline | LatencyMode.ConfirmJumps)) != 0)
                 IsInterpolating = false;
@@ -110,17 +120,39 @@ namespace osu.Framework.Timing
             framedSourceClock = Source as IFrameBasedClock ?? new FramedClock(source);
 
             IsInterpolating = false;
-            follower.Reset();
+            ResetOutputTracking();
             currentTime = framedSourceClock.CurrentTime;
         }
 
         public void ProcessFrame()
         {
-            double lastTime = currentTime;
-
             realtimeClock.ProcessFrame();
             framedSourceClock.ProcessFrame();
 
+            var device = OutputTimeline.Device;
+            OutputBlock block = default;
+            long transport = 0;
+            if (device != null && framedSourceClock is DecouplingFramedClock { Source: TrackBass track })
+            {
+                block = track.MatchedBlock(device, framedSourceClock.CurrentTime);
+                if ((OutputMode & gap_mode) == gap_mode)
+                {
+                    transport = track.TransportChangedAt;
+                    if (!track.IsRunning || track.HasCompleted)
+                        device = null;
+                }
+            }
+            else if ((OutputMode & gap_mode) == gap_mode)
+                device = null;
+
+            long now = device != null && (OutputMode & LatencyMode.FrameTimeline) != 0 ? Stopwatch.GetTimestamp() : 0;
+            ProcessOutputFrame(realtimeClock.ElapsedFrameTime, device, block, now, transport);
+        }
+
+        // Input is the already framed track position and its exact block, if available.
+        internal void ProcessOutputFrame(double elapsedMs, OutputTimeline? device, OutputBlock block, long now, long transport = 0)
+        {
+            double lastTime = currentTime;
             bool sourceIsRunning = framedSourceClock.IsRunning;
 
             bool sourceHasElapsed = framedSourceClock.ElapsedFrameTime != 0;
@@ -130,40 +162,58 @@ namespace osu.Framework.Timing
             {
                 if (OutputMode != lastMode)
                 {
-                    follower.Reset();
+                    ResetOutputTracking();
                     IsInterpolating = false;
                     lastMode = OutputMode;
                 }
 
-                var device = OutputTimeline.Device;
-                SourceBlock = device != null && framedSourceClock is DecouplingFramedClock { Source: TrackBass track }
-                    ? track.MatchedBlock(device, target)
-                    : default;
+                SourceBlock = block;
 
                 if ((OutputMode & (LatencyMode.MusicClock | LatencyMode.FrameTimeline | LatencyMode.ConfirmJumps)) != 0)
                 {
-                    if (device != lastDevice)
+                    if ((OutputMode & gap_mode) == gap_mode)
+                    {
+                        if (handleGap(device, block, now, transport, elapsedMs))
+                            return;
+
+                        block = SourceBlock;
+                    }
+                    else if (device != lastDevice)
                     {
                         lastDevice = device;
                         follower.Reset();
                     }
 
                     bool confirm = (OutputMode & LatencyMode.ConfirmJumps) != 0;
-                    var block = SourceBlock;
                     long reading = block.StartTicks != 0 ? block.StartTicks : BitConverter.DoubleToInt64Bits(target);
                     if (device != null && sourceIsRunning && target > 0 && (OutputMode & LatencyMode.FrameTimeline) != 0)
                     {
-                        target += block.Adjustment(Stopwatch.GetTimestamp(), device.QueueEstimate(OutputMode) != null) * Rate;
+                        target += block.Adjustment(now, device.QueueEstimate(OutputMode) != null) * Rate;
+
+                        if (lostPairs && block.StartTicks != 0)
+                        {
+                            // After an underrun the block end can be ahead while its
+                            // projected playback time is still behind. Keep the clock
+                            // stationary and coasting disabled until playback catches up.
+                            if (target <= currentTime && framedSourceClock.ElapsedFrameTime >= 0)
+                            {
+                                follower.Reset();
+                                IsInterpolating = false;
+                                return;
+                            }
+
+                            lostPairs = false;
+                        }
                     }
                     if ((OutputMode & LatencyMode.MusicClock) != 0)
                     {
-                        currentTime = follower.Advance(target, realtimeClock.ElapsedFrameTime, Rate, sourceIsRunning, confirm, reading);
+                        currentTime = follower.Advance(target, elapsedMs, Rate, sourceIsRunning, confirm, reading);
                         IsInterpolating = sourceIsRunning;
                         return;
                     }
 
                     if (confirm && IsInterpolating && sourceIsRunning && Rate > 0)
-                        target = follower.FilterJump(target, currentTime + realtimeClock.ElapsedFrameTime * Rate, Rate, reading);
+                        target = follower.FilterJump(target, currentTime + elapsedMs * Rate, Rate, reading);
                 }
 
                 if (!sourceIsRunning)
@@ -182,13 +232,13 @@ namespace osu.Framework.Timing
                 if (IsInterpolating)
                 {
                     // Apply time increase from interpolation.
-                    currentTime += realtimeClock.ElapsedFrameTime * Rate;
+                    currentTime += elapsedMs * Rate;
 
                     // Then check the post-interpolated time.
                     // If we differ from the current time of the source, gradually approach the ground truth.
                     //
                     // The remaining error halves every half-life ms.
-                    currentTime = Interpolation.DampContinuously(currentTime, target, DriftRecoveryHalfLife, realtimeClock.ElapsedFrameTime);
+                    currentTime = Interpolation.DampContinuously(currentTime, target, DriftRecoveryHalfLife, elapsedMs);
 
                     bool withinAllowableError = Math.Abs(target - currentTime) <= AllowableErrorMilliseconds * Rate;
 
@@ -220,6 +270,79 @@ namespace osu.Framework.Timing
                 CurrentTime = currentTime;
                 ElapsedFrameTime = currentTime - lastTime;
             }
+        }
+
+        private bool handleGap(OutputTimeline? device, OutputBlock block, long now, long transport, double elapsedMs)
+        {
+            double rate = Rate;
+            double target = framedSourceClock.CurrentTime;
+            bool eligible = device != null && framedSourceClock.IsRunning && target > 0 && rate > 0 && elapsedMs >= 0;
+            double activeRate = eligible ? rate : 0;
+            if (device != lastDevice || transport != lastTransport || activeRate != lastRate)
+            {
+                // Reject blocks mixed before a change of speed or crossing zero.
+                long cutoff = device == lastDevice ? ignoreThrough : 0;
+                if (device == lastDevice && lastRate > 0 && activeRate != lastRate)
+                    cutoff = now;
+
+                ResetOutputTracking();
+                lastDevice = device;
+                lastTransport = transport;
+                lastRate = activeRate;
+                ignoreThrough = cutoff;
+            }
+
+            SourceBlock = default;
+            if (!eligible)
+                return false;
+
+            // Adjustment clamps outside two blocks. Don't steer from that clamp or
+            // count the same expired stamp as fresh evidence of a discontinuity.
+            double age = (now - block.StartTicks) * (1000.0 / Stopwatch.Frequency);
+            if (block.StartTicks > Math.Max(transport, ignoreThrough) && block.StartTicks >= lastPair.StartTicks &&
+                block.BlockMs > 0 && double.IsFinite(block.BlockMs) && age >= 0 && age <= 2 * block.BlockMs)
+            {
+                if (lostPairs || lastPair.StartTicks == 0)
+                    follower.ClearPendingJump();
+
+                lastPair = SourceBlock = block;
+                return false;
+            }
+
+            if (lastPair.StartTicks == 0)
+            {
+                // No measured phase yet. Repeated raw positions cannot establish
+                // motion or provide a second reading for jump confirmation.
+                return IsInterpolating && framedSourceClock.ElapsedFrameTime == 0 && target <= currentTime;
+            }
+
+            // Measure from the last paired block, never from the last poll.
+            // A short miss is neither confirmation nor rejection of a pending jump.
+            double sincePair = (now - lastPair.StartTicks) * (1000.0 / Stopwatch.Frequency);
+            double limit = Math.Clamp(3 * lastPair.BlockMs, 12, 40);
+            if (sincePair >= 0 && sincePair <= limit && elapsedMs <= limit)
+            {
+                // A late recovery block is still behind us. A brief miss cannot
+                // establish catch-up from the unprojected end of that block.
+                if (lostPairs)
+                    return framedSourceClock.ElapsedFrameTime >= 0;
+
+                currentTime += elapsedMs * rate;
+                if ((OutputMode & LatencyMode.MusicClock) != 0)
+                    follower.CoastTo(currentTime);
+                return true;
+            }
+
+            // Reacquire on the unprojected source. If it has stalled, wait for
+            // it to catch up instead of confirming a jump with repeated reads.
+            if (!lostPairs)
+            {
+                follower.Reset();
+                IsInterpolating = false;
+                lostPairs = true;
+            }
+
+            return target <= currentTime && framedSourceClock.ElapsedFrameTime >= 0;
         }
 
         double IFrameBasedClock.FramesPerSecond => 0;

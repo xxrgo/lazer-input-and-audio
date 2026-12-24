@@ -40,9 +40,11 @@ namespace osu.Game.Rulesets.Mania.UI
                             break;
 
                         case DrawableHoldNote hold:
+                            // A re-grab can change holding without emitting a score.
+                            if (!hold.AllJudged) frame.KeysChangeTargets = true;
                             var state = new NoteState(hold.Head.Result.Type, hold.Result.LatestHoldState, hold.Body.HasHoldBreak, hold.Tail.Judged);
                             var head = frame.Capture(hold.Head);
-                            var tail = frame.Capture(hold.Tail, TailNote.RELEASE_WINDOW_LENIENCE);
+                            var tail = frame.Capture(hold.Tail, TailNote.RELEASE_WINDOW_LENIENCE, isRelease: true);
                             notes.Add(new NoteTarget(head, tail, state));
                             frame.CheckAfter(hold, tail.Deadline);
                             break;
@@ -109,7 +111,7 @@ namespace osu.Game.Rulesets.Mania.UI
                     }
                 }
 
-                return new Decision(note.Head.Object, button.Time, result);
+                return note.Head.At(button.Time, result);
             }
 
             return null;

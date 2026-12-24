@@ -11,12 +11,13 @@ using osuTK;
 
 namespace osu.Framework.Latency
 {
-    public readonly record struct GameplayButton(InputKey Key, bool Pressed, Vector2 Position, double Time, long Sequence);
+    public readonly record struct GameplayButton(InputKey Key, bool Pressed, Vector2 Position, double Time, long Sequence, long Ticks = 0);
 
     public sealed partial class GameplayTimeline
     {
         private CursorSample drainedPosition;
         private volatile IJudge? judge;
+        internal bool IsDispatching(long id) => dispatchOwner == this && dispatch.Sequence == id;
 
         private interface IJudge : IDisposable
         {
@@ -43,6 +44,11 @@ namespace osu.Framework.Latency
             private long latestButton;
             private Batch? ready;
             private volatile bool failed;
+            private readonly Func<T, DirectHitsound?>? soundFor;
+            private Dictionary<long, DirectHitsound> pendingSounds = [];
+            private Dictionary<long, DirectHitsound> dispatchSounds = [];
+            private long lastSoundSequence;
+            private bool awaitingFrame;
 
             // Only the update thread consumes the detached results.
             private Batch? current;
@@ -50,9 +56,11 @@ namespace osu.Framework.Latency
 
             public long DispatchVersion { get; private set; }
 
-            public JudgementWorker(GameplayTimeline play)
+            public JudgementWorker(GameplayTimeline play, Func<T, DirectHitsound?>? soundFor = null)
             {
                 this.play = play;
+                if (play.Has(LatencyMode.DirectHitsounds))
+                    this.soundFor = soundFor;
                 thread = new Thread(run) { Name = "Gameplay judgement", IsBackground = true };
                 lock (play.gate)
                 {
@@ -66,17 +74,51 @@ namespace osu.Framework.Latency
 
             public void Publish(Evaluate? evaluate)
             {
+                Dictionary<long, DirectHitsound>? withdrawn = null;
                 lock (play.gate)
                 {
                     if (play.judge != this || failed) return;
 
+                    // Keys already waiting when the ruleset became available
+                    // may still be dispatched. Don't play them retroactively.
+                    if (snapshot == null)
+                        lastSoundSequence = play.sequence;
+
                     // Withdrawing the snapshot also disarms any detached answers
                     // and rejects in-flight work. The original inputs remain intact.
                     if (evaluate == null)
+                    {
                         current = null;
+                        withdrawn = withdrawPending();
+                    }
+                    awaitingFrame = false;
                     snapshot = evaluate;
                     invalidate();
                 }
+
+                cancel(withdrawn);
+                // Unexpected grades invalidate the remaining predictions during
+                // dispatch. Keep matching voices until each input is handled,
+                // or a subsequent valid hit could play the same sound twice.
+                if (evaluate == null && dispatchOwner != play)
+                    cancel(dispatchSounds);
+            }
+
+            // Caller holds the capture gate. Stop channels only after releasing it.
+            private Dictionary<long, DirectHitsound>? withdrawPending()
+            {
+                if (pendingSounds.Count == 0) return null;
+                var withdrawn = pendingSounds;
+                pendingSounds = [];
+                return withdrawn;
+            }
+
+            private static void cancel(Dictionary<long, DirectHitsound>? sounds)
+            {
+                if (sounds == null) return;
+                foreach (var sound in sounds.Values)
+                    sound.Cancel();
+                sounds.Clear();
             }
 
             bool IJudge.Notify(CapturedInput input)
@@ -120,7 +162,14 @@ namespace osu.Framework.Latency
             void IJudge.Detach()
             {
                 if (latestButton > 0)
+                {
+                    (dispatchSounds, pendingSounds) = (pendingSounds, dispatchSounds);
+                    pendingSounds.Clear();
                     DispatchVersion++;
+                    // Input behind this batch may depend on how it was bound.
+                    // Don't sound that input until Update republishes key state.
+                    awaitingFrame = true;
+                }
                 current = ready;
                 index = 0;
                 latestButton = 0;
@@ -141,6 +190,11 @@ namespace osu.Framework.Latency
 
             void IJudge.Finish(long sequence)
             {
+                // A key can be intercepted before reaching the ruleset. A sound
+                // already adopted by PlaySamples ignores cancellation.
+                if (dispatchSounds.Count > 0 && dispatchSounds.Remove(sequence, out var triggered))
+                    triggered.Cancel();
+
                 if (current == null || index >= current.Buttons.Length || current.Buttons[index].Sequence != sequence)
                     return;
 
@@ -197,25 +251,34 @@ namespace osu.Framework.Latency
                         {
                             batch = new Batch(buttons.ToArray(), new T?[buttons.Count]);
                             evaluate(batch.Buttons, batch.Results);
+                            if (soundFor != null)
+                                playHitsounds(batch, version);
                         }
 
+                        Dictionary<long, DirectHitsound>? withdrawn = null;
                         lock (play.gate)
                         {
                             if (play.judge != this || !play.IsLive) return;
                             if (revision != version) continue;
+                            if (batch == null)
+                                withdrawn = withdrawPending();
                             ready = batch;
                             if (play.Has(LatencyMode.WakeOnInput))
                                 InputReady.Set();
                         }
+                        cancel(withdrawn);
                     }
                 }
                 catch (Exception ex)
                 {
+                    Dictionary<long, DirectHitsound>? withdrawn;
                     lock (play.gate)
                     {
                         failed = true;
                         ready = null;
+                        withdrawn = withdrawPending();
                     }
+                    cancel(withdrawn);
                     Logger.Error(ex, "Using normal judgement for the remainder of this play.");
                 }
             }
@@ -230,7 +293,7 @@ namespace osu.Framework.Latency
                     if (packet.Motion)
                         position = Vector2.Clamp(packet.Relative ? position + packet.Position : packet.Position, min, max);
                     else
-                        buttons.Add(new GameplayButton(packet.Key, packet.Pressed, position, play.Clock.At(packet.Ticks), packet.Sequence));
+                        buttons.Add(new GameplayButton(packet.Key, packet.Pressed, position, play.Clock.At(packet.Ticks), packet.Sequence, packet.Ticks));
                 }
                 return buttons.Count > 0;
             }
@@ -250,6 +313,42 @@ namespace osu.Framework.Latency
                 };
             }
 
+            private void playHitsounds(Batch batch, long version)
+            {
+                for (int i = 0; i < batch.Buttons.Length; i++)
+                {
+                    var button = batch.Buttons[i];
+                    if (!button.Pressed) continue;
+                    var sound = batch.Results[i] is { } decision ? soundFor!(decision) : null;
+                    DirectHitsound? withdrawn = null;
+
+                    // Re-evaluation after a second button or late motion must not
+                    // retrigger an earlier stroke, even if its target has changed.
+                    lock (play.gate)
+                    {
+                        if (play.judge != this || !play.IsLive || revision != version || awaitingFrame) return;
+                        if (button.Sequence <= lastSoundSequence)
+                        {
+                            if (!pendingSounds.TryGetValue(button.Sequence, out var previous) || previous == sound) continue;
+                            withdrawn = previous;
+                        }
+                        else
+                        {
+                            if (sound == null || !play.Clock.IsCurrent(button.Ticks, button.Time) || !sound.Reserve(play, button))
+                                continue;
+                            lastSoundSequence = button.Sequence;
+                            pendingSounds.Add(button.Sequence, sound);
+                        }
+                    }
+
+                    // Never call into the audio system with the capture gate held.
+                    if (withdrawn != null)
+                        withdrawn.Cancel();
+                    else
+                        sound!.Start();
+                }
+            }
+
             public void Dispose()
             {
                 lock (play.gate)
@@ -262,6 +361,8 @@ namespace osu.Framework.Latency
                 }
                 thread.Join();
                 wake.Dispose();
+                cancel(pendingSounds);
+                cancel(dispatchSounds);
             }
 
             private sealed record Batch(GameplayButton[] Buttons, T?[] Results);

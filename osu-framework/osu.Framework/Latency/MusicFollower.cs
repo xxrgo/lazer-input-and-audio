@@ -15,6 +15,10 @@ namespace osu.Framework.Latency
 
         public void Reset() => this = default;
 
+        public void CoastTo(double prediction) => position = prediction;
+
+        public void ClearPendingJump() => pendingJump = null;
+
         public double FilterJump(double target, double prediction, double rate, long stamp)
         {
             double error = target - prediction;

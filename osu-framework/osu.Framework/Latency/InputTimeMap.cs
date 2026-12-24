@@ -53,5 +53,15 @@ namespace osu.Framework.Latency
             ref readonly var anchor = ref history[i];
             return anchor.MapTime + (ticks - anchor.Ticks) * (1000.0 / Stopwatch.Frequency) * anchor.Rate;
         }
+
+        // An older segment can still be judged during dispatch, but should not
+        // produce an irreversible early sound after a transport change.
+        internal bool IsCurrent(long ticks, double mapped)
+        {
+            using var scope = gate.EnterScope();
+            ref readonly var anchor = ref history[head];
+            return count != 0 && ticks >= anchor.Ticks && anchor.Rate > 0 &&
+                   mapped == anchor.MapTime + (ticks - anchor.Ticks) * (1000.0 / Stopwatch.Frequency) * anchor.Rate;
+        }
     }
 }

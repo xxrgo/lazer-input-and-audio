@@ -33,6 +33,9 @@ namespace osu.Framework.Latency
         NegotiateOutput = 1 << 22,
         PreloadSamples = 1 << 23,
         ScheduleKeysounds = 1 << 24,
-        All = (1 << 25) - 1
+        DirectHitsounds = 1 << 25,
+        HoldClockOnGap = 1 << 26,
+        ReduceGameplayWork = 1 << 27,
+        All = (1 << 28) - 1
     }
 }

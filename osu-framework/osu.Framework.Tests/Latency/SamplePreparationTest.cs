@@ -3,12 +3,21 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
 using ManagedBass;
+using ManagedBass.Mix;
 using NUnit.Framework;
 using osu.Framework.Audio.Mixing.Bass;
 using osu.Framework.Audio.Sample;
+using osu.Framework.Audio.Track;
+using osu.Framework.Input;
+using osu.Framework.Input.StateChanges;
+using osu.Framework.Input.StateChanges.Events;
+using osu.Framework.Input.States;
 using osu.Framework.Latency;
 using osu.Framework.Tests.Audio;
+using osuTK;
+using osuTK.Input;
 
 namespace osu.Framework.Tests.Latency
 {
@@ -81,6 +90,70 @@ namespace osu.Framework.Tests.Latency
             Assert.That(sample.Factory.PreparedStream, Is.Zero);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DirectVoiceReachesTheSilentMixerBeforeDispatch(bool reject)
+        {
+            using var audio = new BassTestComponents();
+            var sample = createSilentSample(audio);
+            sample.Factory.PrepareChannel();
+            audio.Update();
+            int prepared = sample.Factory.PreparedStream;
+            Assert.That(prepared, Is.Not.Zero);
+            var channel = sample.GetChannel();
+            var sound = new DirectHitsound([channel]);
+            var mode = LatencyMode.IndependentJudgement | LatencyMode.DirectHitsounds | LatencyMode.PreloadSamples;
+            LatencyLab.Configure(mode);
+            var play = LatencyLab.BeginPlay();
+            try
+            {
+                play.SetBounds(Vector2.Zero, Vector2.Zero, new Vector2(500));
+                long at = Stopwatch.GetTimestamp();
+                play.Clock.Anchor(at, 1000, 1);
+                using var worker = new GameplayTimeline.JudgementWorker<DirectHitsound>(play, static s => s);
+                worker.Publish((_, results) => results[0] = sound);
+                SampleTiming.Wake.Reset();
+                play.Enqueue(new KeyboardKeyInput(Key.Z, true), InputOrigin.Keyboard, at);
+                Assert.That(SpinWait.SpinUntil(() => worker.Ready, 5000), Is.True);
+                Assert.That(SampleTiming.Wake.WaitOne(0), Is.True);
+                Assert.That(sound.Ticks, Is.EqualTo(at));
+                var handler = new Commit(worker, reject);
+                if (!reject)
+                {
+                    audio.Update();
+                    Assert.That(((IBassAudioChannel)channel).Handle, Is.EqualTo(prepared));
+                    audio.RunOnAudioThread(() => Assert.That(BassMix.ChannelGetMixer(prepared), Is.EqualTo(audio.Mixer.Handle)));
+                    Assert.That(channel.Playing, Is.True);
+                }
+
+                foreach (var packet in play.Drain())
+                    play.Apply(packet, new InputState(), handler);
+                audio.Update();
+                Assert.That(handler.Adopted, Is.EqualTo(!reject));
+                Assert.That(sound.Cancelled, Is.EqualTo(reject));
+                Assert.That(channel.Playing, Is.EqualTo(!reject));
+                if (reject)
+                    audio.RunOnAudioThread(() => Assert.That(BassMix.ChannelGetMixer(prepared), Is.Zero));
+            }
+            finally
+            {
+                LatencyLab.EndPlay(play);
+                SampleTiming.Wake.Reset();
+            }
+        }
+
+        private sealed class Commit(GameplayTimeline.JudgementWorker<DirectHitsound> worker, bool reject) : IInputStateChangeHandler
+        {
+            public bool Adopted;
+
+            public void HandleInputStateChange(InputStateChangeEvent stateChange)
+            {
+                if (reject) return;
+                Adopted = worker.Current!.Consume();
+                worker.Consume();
+            }
+        }
+
         [Test]
         public void ScheduledDeadlineDoesNotLeakToNextLiveHit()
         {
@@ -96,7 +169,51 @@ namespace osu.Framework.Tests.Latency
             Assert.That(SampleTiming.Target, Is.Zero);
         }
 
+        [Test]
+        public void UnmatchedTrackReadCannotInheritARepeatedPositionStamp()
+        {
+            var previousDevice = OutputTimeline.Device;
+            LatencyLab.Configure(LatencyMode.FrameTimeline | LatencyMode.HoldClockOnGap);
+            using var audio = new BassTestComponents();
+            var device = new OutputTimeline(48000, 2);
+            try
+            {
+                OutputTimeline.SetDevice(device);
+                var track = new TrackBass(new MemoryStream(silentWave()), "silence");
+                audio.Mixer.Add(track);
+                audio.Add(track);
+                audio.Update();
+                audio.RunOnAudioThread(track.Start);
+                long at = Stopwatch.GetTimestamp() + 1;
+                device.Submit(at, 3840, 3840);
+                audio.Update();
+                double position = track.CurrentTime;
+                Assert.That(track.MatchedBlock(device, position).StartTicks, Is.EqualTo(at));
+
+                device.BeginMix();
+                audio.Update();
+                Assert.That(track.CurrentTime, Is.EqualTo(position));
+                Assert.That(track.MatchedBlock(device, position), Is.EqualTo(default(OutputBlock)));
+                device.Submit(at + Stopwatch.Frequency / 100, 3840, 3840);
+                device.EndMix();
+                audio.Update();
+                Assert.That(track.MatchedBlock(device, position), Is.EqualTo(device.Snapshot));
+                Assert.That(track.MatchedBlock(device, position + 1), Is.EqualTo(default(OutputBlock)));
+            }
+            finally
+            {
+                OutputTimeline.SetDevice(previousDevice);
+            }
+        }
+
         private static SampleBass createSilentSample(BassTestComponents audio)
+        {
+            var factory = new SampleBassFactory(silentWave(), "silence", audio.Mixer);
+            audio.Add(factory);
+            return (SampleBass)factory.CreateSample();
+        }
+
+        private static byte[] silentWave()
         {
             // One second of silent 16-bit mono PCM. No external files or output device.
             const int bytes = 16000;
@@ -115,9 +232,7 @@ namespace osu.Framework.Tests.Latency
             writer.Write("data"u8);
             writer.Write(bytes);
             writer.Write(new byte[bytes]);
-            var factory = new SampleBassFactory(buffer.ToArray(), "silence", audio.Mixer);
-            audio.Add(factory);
-            return (SampleBass)factory.CreateSample();
+            return buffer.ToArray();
         }
     }
 }

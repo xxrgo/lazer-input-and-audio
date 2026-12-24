@@ -31,7 +31,7 @@ namespace osu.Game.Skinning
         private void load(ISkinSource source)
         {
             CurrentSkin = source;
-            CurrentSkin.SourceChanged += onChange;
+            CurrentSkin.SourceChanged += OnSkinSourceChanged;
         }
 
         protected override void LoadAsyncComplete()
@@ -68,7 +68,9 @@ namespace osu.Game.Skinning
         {
         }
 
-        private void onChange()
+        // Can arrive before the next Update. Only invalidate pending work
+        // here and leave the drawable changes to SkinChanged().
+        private protected virtual void OnSkinSourceChanged()
         {
             // schedule required to avoid calls after disposed.
             // note that this has the side-effect of components only performing a skin change when they are alive.
@@ -89,7 +91,7 @@ namespace osu.Game.Skinning
             base.Dispose(isDisposing);
 
             if (CurrentSkin.IsNotNull())
-                CurrentSkin.SourceChanged -= onChange;
+                CurrentSkin.SourceChanged -= OnSkinSourceChanged;
 
             OnSkinChanged = null;
         }

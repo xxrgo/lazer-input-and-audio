@@ -103,26 +103,44 @@ namespace osu.Game.Skinning
         {
         }
 
-        internal bool CanSchedule
+        internal bool CanSchedule => collectSchedulableLayers(null) > 0;
+
+        private protected PoolableSkinnableSample[]? PrepareDirectLayers()
         {
-            get
+            int available = samplesContainer.Children.Count;
+            if (available == 0) return null;
+
+            var layers = new PoolableSkinnableSample[available];
+            int count = collectSchedulableLayers(layers);
+            if (count == 0) return null;
+            if (count != layers.Length)
+                Array.Resize(ref layers, count);
+            return layers;
+        }
+
+        // Automatic scheduling only needs the eligibility check. Live judgement
+        // also needs the exact layers to adopt once the press reaches Update.
+        private int collectSchedulableLayers(PoolableSkinnableSample[]? layers)
+        {
+            int count = 0;
+            foreach (var layer in samplesContainer)
             {
-                bool audible = false;
-                foreach (var layer in samplesContainer)
-                {
-                    if (layer.AggregateVolume.Value <= 0 || layer.Sample == null)
-                        continue;
+                if (layers != null)
+                    layer.FlushSampleChanges();
+                if (layer.AggregateVolume.Value <= 0 || layer.Sample == null)
+                    continue;
 
-                    // The normal play path stops the previous channel first. Don't
-                    // shorten a still-playing voice when its pool entry is reused.
-                    if (!layer.Sample.CanSchedule || (layer.Playing && layer.Sample.Length > 0))
-                        return false;
+                // The normal play path stops the previous channel first. Don't
+                // shorten a still-playing voice when its pool entry is reused.
+                if (!layer.Sample.CanSchedule || (layer.Playing && layer.Sample.Length > 0))
+                    return 0;
 
-                    audible = true;
-                }
-
-                return audible;
+                if (layers != null)
+                    layers[count] = layer;
+                count++;
             }
+
+            return count;
         }
 
         private bool looping;

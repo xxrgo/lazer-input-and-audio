@@ -51,7 +51,10 @@ namespace osu.Game.Skinning
         protected virtual void SamplePlaybackDisabledChanged(ValueChangedEvent<bool> disabled)
         {
             if (disabled.NewValue)
+            {
                 cancelScheduledSample();
+                cancelDirect();
+            }
 
             if (!RequestedPlaying) return;
 
@@ -79,7 +82,7 @@ namespace osu.Game.Skinning
             RequestedPlaying = true;
 
             // Judgement still owns the notification. Only skip the duplicate audio.
-            if (ConsumeScheduledSample())
+            if (consumeDirect() || ConsumeScheduledSample())
                 return;
 
             if (samplePlaybackDisabled.Value)
@@ -90,6 +93,7 @@ namespace osu.Game.Skinning
 
         public override void Stop()
         {
+            cancelDirect();
             ConsumeScheduledSample();
             cancelPendingStart();
             RequestedPlaying = false;

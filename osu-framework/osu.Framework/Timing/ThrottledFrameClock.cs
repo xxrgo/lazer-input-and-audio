@@ -68,7 +68,8 @@ namespace osu.Framework.Timing
 
         private void throttle()
         {
-            if (IsAudioThread && LatencyLab.Has(LatencyMode.ImmediateSamples))
+            if (IsAudioThread && (LatencyLab.Has(LatencyMode.ImmediateSamples) ||
+                                  (DirectHitsound.Supported && LatencyLab.Current?.Has(LatencyMode.DirectHitsounds | LatencyMode.IndependentJudgement) == true)))
             {
                 // Do not add early wakes for hitsounds to the next sleep.
                 TimeSlept = sleepAndUpdateCurrent(1000d / MaximumUpdateHz - ElapsedFrameTime, SampleTiming.Wake);

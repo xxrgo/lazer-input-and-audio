@@ -13,6 +13,7 @@ using osu.Framework.Graphics.Colour;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Effects;
 using osu.Framework.Graphics.Shapes;
+using osu.Framework.Latency;
 using osu.Framework.Utils;
 using osu.Game.Overlays.Notifications;
 using osuTK;
@@ -182,8 +183,21 @@ namespace osu.Game.Overlays
                 alpha = Math.Clamp(toastFlow.DrawHeight / 41, 0, 1) * maxNotificationAlpha;
             }
 
-            toastContentBackground.Height = (float)Interpolation.DampContinuously(toastContentBackground.Height, height, 10, Clock.ElapsedFrameTime);
-            toastContentBackground.Alpha = (float)Interpolation.DampContinuously(toastContentBackground.Alpha, alpha, 10, Clock.ElapsedFrameTime);
+            // Exiting notifications sit beside the background and flow until forwarding completes.
+            UpdateBackground(toastContentBackground, height, alpha, Clock.ElapsedFrameTime, hasExitingToasts: InternalChildren.Count > 2);
+        }
+
+        internal static void UpdateBackground(Drawable background, float height, float alpha, double elapsed, bool hasExitingToasts)
+        {
+            // A damped height can remain positive indefinitely, keeping the entire overlay present.
+            if (height == 0 && !hasExitingToasts && !background.IsPresent && LatencyLab.Current?.Has(LatencyMode.ReduceGameplayWork) == true)
+            {
+                background.Height = background.Alpha = 0;
+                return;
+            }
+
+            background.Height = (float)Interpolation.DampContinuously(background.Height, height, 10, elapsed);
+            background.Alpha = (float)Interpolation.DampContinuously(background.Alpha, alpha, 10, elapsed);
         }
     }
 }
