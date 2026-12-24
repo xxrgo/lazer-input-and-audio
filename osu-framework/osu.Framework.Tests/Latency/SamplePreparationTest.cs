@@ -79,6 +79,32 @@ namespace osu.Framework.Tests.Latency
         }
 
         [Test]
+        public void RecreatingMixerKeepsActiveLoopsPlayingAndPausedLoopsPaused()
+        {
+            using var audio = new BassTestComponents();
+            var sample = createSilentSample(audio);
+            var active = sample.GetChannel();
+            active.Looping = true;
+            active.Play();
+            var paused = sample.GetChannel();
+            paused.Looping = true;
+            paused.Play();
+            audio.Update();
+            audio.RunOnAudioThread(() =>
+            {
+                var a = (IBassAudioChannel)active;
+                var b = (IBassAudioChannel)paused;
+                audio.Mixer.ChannelPause(b);
+                Assert.That(BassMix.ChannelHasFlag(a.Handle, BassFlags.MixerChanPause), Is.False);
+                Assert.That(BassMix.ChannelHasFlag(b.Handle, BassFlags.MixerChanPause), Is.True);
+                audio.Mixer.UpdateDevice(0);
+                Assert.That(BassMix.ChannelGetMixer(a.Handle), Is.EqualTo(audio.Mixer.Handle));
+                Assert.That(BassMix.ChannelHasFlag(a.Handle, BassFlags.MixerChanPause), Is.False);
+                Assert.That(BassMix.ChannelHasFlag(b.Handle, BassFlags.MixerChanPause), Is.True);
+            });
+        }
+
+        [Test]
         public void DeviceChangeDiscardsUnusedStream()
         {
             using var audio = new BassTestComponents();

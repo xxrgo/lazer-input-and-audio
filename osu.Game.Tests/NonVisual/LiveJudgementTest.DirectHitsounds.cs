@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using NUnit.Framework;
 using osu.Framework;
+using osu.Framework.Input.StateChanges;
 using osu.Framework.Latency;
 using osu.Framework.Platform;
 using osu.Game.Audio;
@@ -27,7 +28,9 @@ namespace osu.Game.Tests.NonVisual
         [TestCase(true, true)]
         [TestCase(false, false)]
         [TestCase(true, false)]
-        public void DirectHitsoundAcrossStalledUpdate(bool mania, bool direct)
+        [TestCase(false, true, true)]
+        [TestCase(true, true, true)]
+        public void DirectHitsoundAcrossStalledUpdate(bool mania, bool direct, bool scroll = false)
         {
             var samples = new[] { new HitSampleInfo(HitSampleInfo.HIT_CLAP), new HitSampleInfo(HitSampleInfo.HIT_WHISTLE) };
             var position = new Vector2(250, 160);
@@ -44,7 +47,7 @@ namespace osu.Game.Tests.NonVisual
                     HitObjects = [new HitCircle { StartTime = 1000, Position = position, Samples = samples }]
                 });
 
-            connectHost(direct ? LatencyMode.DirectHitsounds : LatencyMode.Stock);
+            connectHost((direct ? LatencyMode.DirectHitsounds : LatencyMode.Stock) | (scroll ? LatencyMode.WakeOnInput : LatencyMode.Stock));
             AddStep("wait for a worker hit with Update stopped", () =>
             {
                 int early = direct && FrameworkEnvironment.StartupExecutionMode != ExecutionMode.SingleThread ? 2 : 0;
@@ -61,8 +64,19 @@ namespace osu.Game.Tests.NonVisual
                 Assert.That(playbackThreads.All(t => t != Environment.CurrentManagedThreadId), Is.True);
 
                 // A new packet can require a second evaluation of the same press.
+                if (scroll)
+                {
+                    GameplayTimeline.InputReady.Reset();
+                    play.Enqueue(new MouseScrollRelativeInput { Delta = Vector2.UnitY }, InputOrigin.Mouse, tick(2));
+                }
                 play.Enqueue(key(button, false), InputOrigin.Keyboard, tick(4));
-                waitForJudgement();
+                if (scroll)
+                {
+                    Assert.That(GameplayTimeline.InputReady.WaitOne(5000), Is.True);
+                    Assert.That(clock.Judgement!.Ready, Is.False);
+                }
+                else
+                    waitForJudgement();
                 Assert.That(playedSamples.Count, Is.EqualTo(early));
             });
             AddStep("normal dispatch commits exactly once", () =>

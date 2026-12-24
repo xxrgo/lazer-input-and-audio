@@ -255,18 +255,17 @@ namespace osu.Framework.Latency
                                 playHitsounds(batch, version);
                         }
 
-                        Dictionary<long, DirectHitsound>? withdrawn = null;
                         lock (play.gate)
                         {
                             if (play.judge != this || !play.IsLive) return;
                             if (revision != version) continue;
-                            if (batch == null)
-                                withdrawn = withdrawPending();
+                            // An unsupported packet invalidates predictions, but an
+                            // earlier press may already be audible. Dispatch still
+                            // adopts that exact voice or cancels it in Finish().
                             ready = batch;
                             if (play.Has(LatencyMode.WakeOnInput))
                                 InputReady.Set();
                         }
-                        cancel(withdrawn);
                     }
                 }
                 catch (Exception ex)
@@ -293,7 +292,14 @@ namespace osu.Framework.Latency
                     if (packet.Motion)
                         position = Vector2.Clamp(packet.Relative ? position + packet.Position : packet.Position, min, max);
                     else
-                        buttons.Add(new GameplayButton(packet.Key, packet.Pressed, position, play.Clock.At(packet.Ticks), packet.Sequence, packet.Ticks));
+                    {
+                        double time = play.Clock.At(packet.Ticks);
+                        // A pending batch can span two clock anchors. Project the
+                        // same ordered times that dispatch will commit one by one.
+                        if (play.guardInputTime && buttons.Count > 0)
+                            time = Math.Max(time, buttons[^1].Time);
+                        buttons.Add(new GameplayButton(packet.Key, packet.Pressed, position, time, packet.Sequence, packet.Ticks));
+                    }
                 }
                 return buttons.Count > 0;
             }

@@ -332,7 +332,16 @@ namespace osu.Framework.Audio.Mixing.Bass
             preparedMusic?.Dispose();
             preparedMusic = null;
             if (Handle != 0)
+            {
+                // Device changes rebuild the mixer without a per-channel removal.
+                // Capture the actual pause flags before the old mixer frees them.
+                foreach (var channel in activeChannels)
+                {
+                    if (channel.Handle != 0 && BassMix.ChannelGetMixer(channel.Handle) == Handle)
+                        channel.MixerChannelPaused = BassMix.ChannelHasFlag(channel.Handle, BassFlags.MixerChanPause);
+                }
                 ManagedBass.Bass.StreamFree(Handle);
+            }
 
             // Make sure that bass is initialised before trying to create a mixer.
             // If not, this will be called again when the device is initialised via UpdateDevice().
