@@ -56,7 +56,8 @@ namespace osu.Game.Rulesets.UI
 
         protected override bool OnMouseMove(MouseMoveEvent e)
         {
-            RecordFrame(false);
+            var play = Framework.Latency.LatencyLab.Current;
+            RecordFrame(play is { EventTicks: > 0 } && play.Has(Framework.Latency.LatencyMode.ContinuousInput));
             return base.OnMouseMove(e);
         }
 
@@ -80,12 +81,24 @@ namespace osu.Game.Rulesets.UI
             if (!important && last != null && Time.Current - last.Time < (1000d / RecordFrameRate) * Clock.Rate)
                 return;
 
-            var position = ScreenSpaceToGamefield?.Invoke(inputManager.CurrentState.Mouse.Position) ?? inputManager.CurrentState.Mouse.Position;
+            var atEvent = Framework.Latency.GameplayTimeline.HistoricalPosition ?? inputManager.CurrentState.Mouse.Position;
+            var position = ScreenSpaceToGamefield?.Invoke(atEvent) ?? atEvent;
 
             var frame = HandleFrame(position, pressedActions, last);
 
             if (frame != null)
             {
+                if (Clock is FrameStabilityContainer { LiveTimeline: { } play } && play.Has(Framework.Latency.LatencyMode.EventTime))
+                {
+                    target.Replay.PreserveInputTime = true;
+                    if (last != null && frame.Time < last.Time)
+                    {
+                        if (Framework.Latency.GameplayTimeline.HistoricalPosition != null && InsertEarlierAction(target.Replay.Frames, frame))
+                            return;
+                        frame.Time = last.Time;
+                    }
+                }
+
                 // this reduces redundancy of frames in the resulting replay.
                 if (last?.IsEquivalentTo(frame) == true)
                     target.Replay.Frames[^1] = frame;
@@ -99,6 +112,8 @@ namespace osu.Game.Rulesets.UI
         }
 
         protected abstract ReplayFrame HandleFrame(Vector2 mousePosition, List<T> actions, ReplayFrame previousFrame);
+
+        protected virtual bool InsertEarlierAction(List<ReplayFrame> frames, ReplayFrame action) => false;
     }
 
     public abstract partial class ReplayRecorder : Component

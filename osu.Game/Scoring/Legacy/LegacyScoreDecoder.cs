@@ -30,6 +30,8 @@ namespace osu.Game.Scoring.Legacy
 {
     public abstract class LegacyScoreDecoder
     {
+        internal bool? RestoreInputTime { get; init; }
+
         private IBeatmap currentBeatmap;
         private Ruleset currentRuleset;
 
@@ -143,6 +145,8 @@ namespace osu.Game.Scoring.Legacy
                             PopulateTotalScoreWithoutMods(score.ScoreInfo);
 
                         score.ScoreInfo.Pauses.AddRange(readScore.Pauses);
+                        if ((RestoreInputTime ?? Framework.Latency.LatencyLab.Has(Framework.Latency.LatencyMode.EventTime)) && currentRuleset.RulesetInfo.OnlineID is 0 or 3)
+                            ReplayFractions.Restore(score.Replay, readScore.InputTimeRemainders);
                     });
                 }
             }

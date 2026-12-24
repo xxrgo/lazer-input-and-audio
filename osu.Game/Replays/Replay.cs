@@ -17,12 +17,14 @@ namespace osu.Game.Replays
         public bool HasReceivedAllFrames = true;
 
         public List<ReplayFrame> Frames = new List<ReplayFrame>();
+        internal bool PreserveInputTime;
 
         public Replay DeepClone()
         {
             return new Replay
             {
                 HasReceivedAllFrames = HasReceivedAllFrames,
+                PreserveInputTime = PreserveInputTime,
                 // individual frames are mutable for now but hopefully this will not be a thing in the future.
                 Frames = Frames.ToList(),
             };

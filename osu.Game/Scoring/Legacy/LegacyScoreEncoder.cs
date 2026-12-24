@@ -130,7 +130,12 @@ namespace osu.Game.Scoring.Legacy
 
         private byte[] createReplayData() => compress(replayStringContent);
 
-        private byte[] createScoreInfoData() => compress(LegacyReplaySoloScoreInfo.FromScore(score.ScoreInfo).Serialize());
+        private byte[] createScoreInfoData()
+        {
+            var data = LegacyReplaySoloScoreInfo.FromScore(score.ScoreInfo);
+            data.InputTimeRemainders = ReplayFractions.Encode(score.Replay);
+            return compress(data.Serialize());
+        }
 
         private byte[] compress(string data)
         {
