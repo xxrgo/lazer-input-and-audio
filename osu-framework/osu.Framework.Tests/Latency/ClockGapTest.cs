@@ -95,9 +95,46 @@ namespace osu.Framework.Tests.Latency
             Assert.That(frame(122, 105, start), Is.EqualTo(122).Within(.0001));
             Assert.That(clock.SourceBlock, Is.EqualTo(default(OutputBlock)));
             double stopped = frame(150, 105, start);
+            Assert.That(clock.WaitingForOutput, Is.True);
             Assert.That(stopped, Is.InRange(122 - .0001, 130d));
             Assert.That(frame(500, 105, start), Is.EqualTo(stopped));
             Assert.That(frame(510, 515, 510), Is.EqualTo(510));
+            Assert.That(clock.WaitingForOutput, Is.False);
+        }
+
+        [Test]
+        public void DispatchFloorOnlyAppliesToLaterPacketsInTheSamePlay()
+        {
+            var map = new InputTimeMap();
+            map.Anchor(ticks(100), 1000, 1);
+            Assert.That(map.At(ticks(109), true), Is.EqualTo(1009));
+            map.Anchor(ticks(110), 1000, 0);
+            Assert.That(map.At(ticks(115)), Is.EqualTo(1009));
+            Assert.That(map.At(ticks(105), true), Is.EqualTo(1005));
+            Assert.That(map.At(ticks(116), true), Is.EqualTo(1009));
+            map.Anchor(ticks(120), 1010, 1);
+            Assert.That(map.At(ticks(122)), Is.EqualTo(1012));
+            map.Reset();
+            map.Anchor(ticks(130), 150, 1);
+            Assert.That(map.At(ticks(131), true), Is.EqualTo(151));
+        }
+
+        [Test]
+        public void ChangingPositiveRatesCannotRewindAStalePosition()
+        {
+            frame(100, 105, 100);
+            double before = frame(108, 105, 100);
+            for (int i = 1; i <= 6; i++)
+            {
+                track.Rate = i < 4 ? 1 + .01 * i : 1 - .01 * i;
+                Assert.That(frame(108 + i, 105, 100), Is.GreaterThanOrEqualTo(before));
+                Assert.That(clock.ElapsedFrameTime, Is.GreaterThanOrEqualTo(0));
+                before = clock.CurrentTime;
+            }
+
+            Assert.That(frame(120, 125, 120), Is.GreaterThanOrEqualTo(before));
+            track.Rate = 1.5;
+            Assert.That(frame(122, 50, transport: ticks(121)), Is.EqualTo(50));
         }
 
         [Test]

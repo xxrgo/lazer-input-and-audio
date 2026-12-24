@@ -477,6 +477,50 @@ namespace osu.Game.Tests.NonVisual
             verifyReplay();
         }
 
+        [TestCase(0, false)]
+        [TestCase(1, false)]
+        [TestCase(0, true)]
+        [TestCase(1, true)]
+        public void HeldSongClockKeepsTheNextManiaGradeInTheReplay(double nextRate, bool singleBatch)
+        {
+            var first = new Note { Column = 0, StartTime = 985 };
+            var second = new Note { Column = 1, StartTime = 986 };
+            loadMap(new ManiaBeatmap(new StageDefinition(4))
+            {
+                BeatmapInfo = { Ruleset = new ManiaRuleset().RulesetInfo },
+                HitObjects = [first, second]
+            });
+            connectHost(LatencyMode.FrameTimeline | LatencyMode.HoldClockOnGap);
+            AddStep("stall between adjacent columns", () =>
+            {
+                var input = drawable.ChildrenOfType<ManiaInputManager>().First();
+                input.UseParentInput = false;
+                var play = clock.LiveTimeline!;
+                play.Clock.Reset();
+                play.Clock.Anchor(tick(0), 1000, 1);
+                play.Enqueue(key(Key.D), InputOrigin.Keyboard, tick(9));
+                if (!singleBatch)
+                {
+                    waitForJudgement();
+                    foreach (var packet in play.Drain())
+                        play.Apply(packet, input.CurrentState, input);
+                    clock.Judgement!.Refresh(true);
+                }
+                play.Clock.Anchor(tick(10), 1000, nextRate);
+                play.Enqueue(key(Key.F), InputOrigin.Keyboard, tick(11));
+                play.Enqueue(key(Key.F, false), InputOrigin.Keyboard, tick(12));
+                play.Enqueue(key(Key.D, false), InputOrigin.Keyboard, tick(13));
+                waitForJudgement();
+                foreach (var packet in play.Drain())
+                    play.Apply(packet, input.CurrentState, input);
+                Assert.That(results.Single(r => r.HitObject == first).RawTime, Is.EqualTo(1009));
+                Assert.That(results.Single(r => r.HitObject == second).RawTime, Is.EqualTo(1009));
+                Assert.That(clock.Judgement!.Consumed, Is.EqualTo(2));
+                manual.CurrentTime = 1150;
+            });
+            verifyReplay();
+        }
+
         [TestCase(1)]
         [TestCase(1.5)]
         public void RollAndHold(double rate)

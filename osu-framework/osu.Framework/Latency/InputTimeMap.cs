@@ -17,13 +17,18 @@ namespace osu.Framework.Latency
         private readonly Lock gate = new Lock();
         private int head;
         private int count;
+        private long lastDispatchTicks;
+        private double lastDispatchTime;
 
         public bool Ready => count != 0;
 
         public void Reset()
         {
             lock (gate)
+            {
                 count = head = 0;
+                lastDispatchTicks = 0;
+            }
         }
 
         public void Anchor(long ticks, double mapTime, double rate)
@@ -43,7 +48,9 @@ namespace osu.Framework.Latency
             count = Math.Min(history.Length, count + 1);
         }
 
-        public double At(long ticks)
+        public double At(long ticks) => At(ticks, false);
+
+        internal double At(long ticks, bool dispatch)
         {
             using var scope = gate.EnterScope();
             int i = head;
@@ -51,7 +58,19 @@ namespace osu.Framework.Latency
                 i = (i + history.Length - 1) % history.Length;
 
             ref readonly var anchor = ref history[i];
-            return anchor.MapTime + (ticks - anchor.Ticks) * (1000.0 / Stopwatch.Frequency) * anchor.Rate;
+            double time = anchor.MapTime + (ticks - anchor.Ticks) * (1000.0 / Stopwatch.Frequency) * anchor.Rate;
+
+            // The last tap can be ahead of a newly held audio clock. Replay
+            // recording cannot go backwards for a later tap. Worker reads see
+            // the same floor without advancing it. Older packets keep their time.
+            if (lastDispatchTicks > 0 && ticks >= lastDispatchTicks)
+                time = Math.Max(time, lastDispatchTime);
+            if (dispatch && ticks >= lastDispatchTicks)
+            {
+                lastDispatchTicks = ticks;
+                lastDispatchTime = time;
+            }
+            return time;
         }
 
         // An older segment can still be judged during dispatch, but should not

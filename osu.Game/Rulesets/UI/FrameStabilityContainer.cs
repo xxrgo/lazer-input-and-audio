@@ -129,8 +129,10 @@ namespace osu.Game.Rulesets.UI
 
             if (!hasReplayAttached && LiveTimeline is { IsLive: true } play)
             {
-                long at = referenceClock is GameplayClockContainer { SampleTicks: > 0 } source ? source.SampleTicks : Stopwatch.GetTimestamp();
-                play.Clock.Anchor(at, referenceClock.CurrentTime, IsPaused.Value || !referenceClock.IsRunning ? 0 : referenceClock.Rate);
+                var source = referenceClock as GameplayClockContainer;
+                long at = source is { SampleTicks: > 0 } ? source.SampleTicks : Stopwatch.GetTimestamp();
+                bool stationary = IsPaused.Value || !referenceClock.IsRunning || source?.WaitingForOutput == true;
+                play.Clock.Anchor(at, referenceClock.CurrentTime, stationary ? 0 : referenceClock.Rate);
             }
 
             do

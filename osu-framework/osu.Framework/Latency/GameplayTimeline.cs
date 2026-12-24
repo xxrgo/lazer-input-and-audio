@@ -82,7 +82,10 @@ namespace osu.Framework.Latency
         public bool IsLive => !closed;
         internal static readonly AutoResetEvent InputReady = new AutoResetEvent(false);
         public long EventTicks => dispatchOwner == this ? dispatch.Ticks : 0;
-        public double? EventTime => EventTicks > 0 && Clock.Ready ? eventTime ??= Clock.At(dispatch.Ticks) : null;
+        private bool guardInputTime => Has(LatencyMode.FrameTimeline | LatencyMode.HoldClockOnGap);
+        public double? EventTime => EventTicks > 0 && Clock.Ready
+            ? eventTime ??= Clock.At(dispatch.Ticks, guardInputTime)
+            : null;
 
         public CursorSample Latest
         {

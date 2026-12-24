@@ -37,6 +37,7 @@ namespace osu.Game.Beatmaps
 
         private readonly IFrameBasedClock finalClockSource;
         internal long SampleTicks { get; private set; }
+        internal bool WaitingForOutput => interpolatedTrack.WaitingForOutput;
 
         private void sampleClock()
         {

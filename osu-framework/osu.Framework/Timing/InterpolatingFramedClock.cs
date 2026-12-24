@@ -79,6 +79,7 @@ namespace osu.Framework.Timing
 
         public LatencyMode OutputMode { get; set; }
         public OutputBlock SourceBlock { get; private set; }
+        public bool WaitingForOutput { get; private set; }
         private MusicFollower follower;
         private OutputTimeline? lastDevice;
         private LatencyMode lastMode;
@@ -94,6 +95,7 @@ namespace osu.Framework.Timing
             follower.Reset();
             lastPair = default;
             lostPairs = false;
+            WaitingForOutput = false;
             lastRate = 0;
             ignoreThrough = 0;
             SourceBlock = default;
@@ -157,6 +159,10 @@ namespace osu.Framework.Timing
 
             bool sourceHasElapsed = framedSourceClock.ElapsedFrameTime != 0;
             double target = framedSourceClock.CurrentTime;
+            bool forwardPlayback = (OutputMode & gap_mode) == gap_mode && OutputMode == lastMode &&
+                                   device != null && device == lastDevice && transport == lastTransport &&
+                                   lastRate > 0 && Rate > 0 && target > 0 && sourceIsRunning &&
+                                   framedSourceClock.ElapsedFrameTime >= 0 && elapsedMs >= 0;
 
             try
             {
@@ -266,6 +272,15 @@ namespace osu.Framework.Timing
             }
             finally
             {
+                // A speed change can reset smoothing while the last raw block is
+                // still behind the projected clock. Do not turn that into a seek.
+                if (forwardPlayback && currentTime < lastTime)
+                {
+                    currentTime = lastTime;
+                    follower.CoastTo(currentTime);
+                }
+
+                WaitingForOutput = forwardPlayback && currentTime == lastTime && elapsedMs > 0;
                 IsRunning = sourceIsRunning;
                 CurrentTime = currentTime;
                 ElapsedFrameTime = currentTime - lastTime;
