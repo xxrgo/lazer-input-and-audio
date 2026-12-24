@@ -9,6 +9,7 @@ using osu.Framework.Extensions.EnumExtensions;
 using osu.Framework.Input.Handlers;
 using osu.Framework.Input.StateChanges;
 using osu.Framework.Input.StateChanges.Events;
+using osu.Framework.Latency;
 using osu.Framework.Platform;
 using osuTK;
 using osuTK.Input;
@@ -20,7 +21,7 @@ namespace osu.Framework.Input
     {
         protected override ImmutableArray<InputHandler> InputHandlers => Host.AvailableInputHandlers;
 
-        public override bool HandleHoverEvents => Host.Window?.CursorInWindow.Value ?? true;
+        public override bool HandleHoverEvents => LatencyLab.Current?.Native == true || (Host.Window?.CursorInWindow.Value ?? true);
 
         protected internal override bool ShouldBeAlive => true;
 
@@ -29,6 +30,29 @@ namespace osu.Framework.Input
             // UserInputManager is at the very top of the draw hierarchy, so it has no parent updating its IsAlive state
             IsAlive = true;
             UseParentInput = false;
+        }
+
+        private GameplayTimeline? previousPlay;
+
+        protected override void Update()
+        {
+            var play = LatencyLab.Current;
+            if (previousPlay != play)
+            {
+                if (previousPlay?.UsesMergedQueue == true)
+                    GameplayTimeline.ReleaseForHandoff(CurrentState, this);
+                previousPlay = play;
+            }
+
+            if (Host.Window is { } window && play?.UsesTimeline == true)
+            {
+                var rect = window.CursorConfineRect;
+                Vector2 size = new Vector2(window.ClientSize.Width, window.ClientSize.Height);
+                var seed = CurrentState.Mouse.IsPositionValid ? CurrentState.Mouse.Position : size / 2;
+                bool confine = rect != null && window.CursorState.HasFlagFast(CursorState.Confined);
+                play.SetBounds(seed, confine ? rect!.Value.Location : Vector2.Zero, confine ? rect!.Value.Size : size);
+            }
+            base.Update();
         }
 
         public override void HandleInputStateChange(InputStateChangeEvent inputStateChange)
@@ -49,7 +73,7 @@ namespace osu.Framework.Input
                         {
                             cursorConfineRect = Host.Window.CursorConfineRect ?? windowRect;
                         }
-                        else if (mouseOutsideAllDisplays(mouse.Position))
+                        else if (LatencyLab.Current?.UsesMergedQueue == true || mouseOutsideAllDisplays(mouse.Position))
                         {
                             // Implicitly confine the cursor to prevent a feedback loop of MouseHandler warping the cursor to an invalid position
                             // and the OS immediately warping it back inside a display.
@@ -68,7 +92,7 @@ namespace osu.Framework.Input
                     // presses registered when the mouse pointer is outside the window are ignored.
                     // however, releases registered when the mouse pointer is outside the window cannot be ignored;
                     // handling them is essential to correctly handling mouse capture (only applicable when relative mode is disabled).
-                    if (buttonChange.Kind == ButtonStateChangeKind.Pressed && Host.Window?.CursorInWindow.Value == false)
+                    if (buttonChange.Kind == ButtonStateChangeKind.Pressed && LatencyLab.Current?.Native != true && Host.Window?.CursorInWindow.Value == false)
                         return;
 
                     break;

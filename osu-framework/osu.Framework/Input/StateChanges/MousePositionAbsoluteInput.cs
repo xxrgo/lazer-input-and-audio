@@ -14,8 +14,10 @@ namespace osu.Framework.Input.StateChanges
     /// <remarks>
     /// This is the first input received from any pointing device.
     /// </remarks>
-    public class MousePositionAbsoluteInput : IInput
+    public class MousePositionAbsoluteInput : IInput, IHasCaptureTimestamp
     {
+        long IHasCaptureTimestamp.Ticks { get; set; }
+
         /// <summary>
         /// The position which will be assigned to the current position.
         /// </summary>

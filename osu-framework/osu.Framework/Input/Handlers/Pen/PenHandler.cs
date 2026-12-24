@@ -65,10 +65,14 @@ namespace osu.Framework.Input.Handlers.Pen
 
         private void handlePenMove(TabletPenDeviceType deviceType, Vector2 position, bool pressed)
         {
+            long at = System.Diagnostics.Stopwatch.GetTimestamp();
             if (pressed && deviceType == TabletPenDeviceType.Direct)
-                enqueueInput(new TouchInput(new Input.Touch(TouchSource.PenTouch, position), true));
+                enqueueInput(new TouchInput(new Input.Touch(TouchSource.PenTouch, position), true), at);
             else
-                enqueueInput(new MousePositionAbsoluteInputFromPen { DeviceType = deviceType, Position = applySensitivity(position) });
+            {
+                bool absolute = Latency.LatencyLab.Current?.Has(Latency.LatencyMode.AbsoluteTablet) == true;
+                enqueueInput(new MousePositionAbsoluteInputFromPen { DeviceType = deviceType, Position = absolute ? position : applySensitivity(position) }, at);
+            }
         }
 
         private void handlePenTouch(TabletPenDeviceType deviceType, bool pressed, Vector2 position)
@@ -84,9 +88,9 @@ namespace osu.Framework.Input.Handlers.Pen
             enqueueInput(new TabletPenButtonInput(button, pressed));
         }
 
-        private void enqueueInput(IInput input)
+        private void enqueueInput(IInput input, long at = 0)
         {
-            PendingInputs.Enqueue(input);
+            EnqueueGameplayInput(input, Latency.InputOrigin.Pen, at);
             FrameStatistics.Increment(StatisticsCounterType.TabletEvents);
             statistic_total_events.Value++;
         }

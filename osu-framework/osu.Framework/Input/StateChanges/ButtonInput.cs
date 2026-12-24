@@ -12,9 +12,11 @@ namespace osu.Framework.Input.StateChanges
     /// An abstract base class of an <see cref="IInput"/> which denotes a list of button state changes (pressed or released).
     /// </summary>
     /// <typeparam name="TButton">The type of button.</typeparam>
-    public abstract class ButtonInput<TButton> : IInput
+    public abstract class ButtonInput<TButton> : IInput, IHasCaptureTimestamp
         where TButton : struct
     {
+        long IHasCaptureTimestamp.Ticks { get; set; }
+
         public ImmutableArray<ButtonInputEntry<TButton>> Entries;
 
         protected ButtonInput(IEnumerable<ButtonInputEntry<TButton>> entries)

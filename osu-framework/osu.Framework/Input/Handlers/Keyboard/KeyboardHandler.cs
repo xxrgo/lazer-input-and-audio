@@ -43,7 +43,7 @@ namespace osu.Framework.Input.Handlers.Keyboard
 
         private void enqueueInput(IInput input)
         {
-            PendingInputs.Enqueue(input);
+            EnqueueGameplayInput(input, Latency.InputOrigin.Keyboard);
             FrameStatistics.Increment(StatisticsCounterType.KeyEvents);
             statistic_total_events.Value++;
         }

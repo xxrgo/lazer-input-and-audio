@@ -17,6 +17,7 @@ using osu.Framework.Input.Handlers;
 using osu.Framework.Input.StateChanges;
 using osu.Framework.Input.StateChanges.Events;
 using osu.Framework.Input.States;
+using osu.Framework.Latency;
 using osu.Framework.Lists;
 using osu.Framework.Logging;
 using osu.Framework.Platform;
@@ -472,7 +473,27 @@ namespace osu.Framework.Input
                 lastMouseMove = null;
 
             foreach (var result in pendingInputs)
-                result.Apply(CurrentState, this);
+            {
+                if (this is UserInputManager && result is IHasCaptureTimestamp { Ticks: > 0 } stamp && LatencyLab.Current is { } stock)
+                    stock.Apply(new CapturedInput(result, InputOrigin.Mouse, stamp.Ticks, 0, null), CurrentState, this);
+                else
+                    result.Apply(CurrentState, this);
+            }
+
+            if (this is UserInputManager && LatencyLab.Current is { Accepting: true, UsesMergedQueue: true } play)
+            {
+                var events = play.Drain();
+                if (events.Count > 0)
+                    lastMouseMove = null;
+
+                foreach (var input in events)
+                {
+                    if (input.IsMotion)
+                        mouseSource = input.Handler;
+
+                    play.Apply(input, CurrentState, this);
+                }
+            }
 
             if (CurrentState.Mouse.IsPositionValid)
             {
@@ -961,11 +982,12 @@ namespace osu.Framework.Input
             var state = e.State;
             var mouse = state.Mouse;
 
-            foreach (var h in InputHandlers)
-            {
-                if (h.Enabled.Value && h is INeedsMousePositionFeedback handler)
-                    handler.FeedbackMousePositionChange(mouse.Position, h == mouseSource);
-            }
+            if (LatencyLab.Current?.Native != true)
+                foreach (var h in InputHandlers)
+                {
+                    if (h.Enabled.Value && h is INeedsMousePositionFeedback handler)
+                        handler.FeedbackMousePositionChange(mouse.Position, h == mouseSource);
+                }
 
             handleMouseMove(state, e.LastPosition);
 

@@ -6,10 +6,12 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions.TypeExtensions;
 using osu.Framework.Input.StateChanges;
+using osu.Framework.Latency;
 using osu.Framework.Logging;
 using osu.Framework.Platform;
 using osu.Framework.Statistics;
@@ -58,6 +60,32 @@ namespace osu.Framework.Input.Handlers
         }
 
         protected ConcurrentQueue<IInput> PendingInputs = new ConcurrentQueue<IInput>();
+
+        private protected void EnqueueGameplayInput(IInput input, InputOrigin origin, long ticks = 0)
+        {
+            var play = LatencyLab.Current;
+            if (play?.Accepting == true)
+            {
+                if (ticks == 0) ticks = Stopwatch.GetTimestamp();
+                // Native capture owns these device classes only during live gameplay.
+                // Keep wheel, built-in OTD and direct pen touch on their existing paths.
+                if (play.Native && (origin == InputOrigin.Keyboard ||
+                                    (origin is InputOrigin.Mouse or InputOrigin.Pen &&
+                                     input is MousePositionAbsoluteInput or MousePositionRelativeInput or MouseButtonInput)))
+                    return;
+
+                // A display-only experiment observes the input but leaves device
+                // selection, dispatch and ordering in the original handler queues.
+                if (play.Enqueue(input, origin, ticks, this, observeOnly: !play.UsesMergedQueue))
+                    return;
+            }
+
+            if (play != null && input is IHasCaptureTimestamp stamped)
+                stamped.Ticks = ticks == 0 ? Stopwatch.GetTimestamp() : ticks;
+
+            PendingInputs.Enqueue(input);
+            play?.NotifyUpdate(input);
+        }
 
         private readonly Lock pendingInputsRetrievalLock = new Lock();
 

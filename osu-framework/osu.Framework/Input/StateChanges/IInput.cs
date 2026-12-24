@@ -5,6 +5,12 @@ using osu.Framework.Input.States;
 
 namespace osu.Framework.Input.StateChanges
 {
+    // Keep the event timestamp when using the original handler order.
+    internal interface IHasCaptureTimestamp
+    {
+        long Ticks { get; set; }
+    }
+
     /// <summary>
     /// Denotes an input from an <see cref="Handlers.InputHandler"/>.
     /// </summary>
