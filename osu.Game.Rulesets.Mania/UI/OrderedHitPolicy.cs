@@ -34,8 +34,10 @@ namespace osu.Game.Rulesets.Mania.UI
         public bool IsHittable(DrawableHitObject hitObject, double time)
         {
             var nextObject = hitObjectContainer.AliveObjects.GetNext(hitObject);
-            return nextObject == null || time < nextObject.HitObject.StartTime;
+            return IsHittable(time, nextObject?.HitObject.StartTime);
         }
+
+        internal static bool IsHittable(double time, double? nextStart) => nextStart == null || time < nextStart;
 
         /// <summary>
         /// Handles a <see cref="HitObject"/> being hit to potentially miss all earlier <see cref="HitObject"/>s.

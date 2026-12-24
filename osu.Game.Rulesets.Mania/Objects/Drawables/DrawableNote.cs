@@ -94,13 +94,13 @@ namespace osu.Game.Rulesets.Mania.Objects.Drawables
                 return;
             }
 
-            var result = HitObject.HitWindows.ResultFor(timeOffset);
+            var result = TryConsumeLiveResult(out var live) ? live : HitObject.HitWindows.ResultFor(timeOffset);
 
             if (result == HitResult.None)
                 return;
 
-            result = GetCappedResult(result);
-            ApplyResult(result);
+            // A body break may have been committed since the worker's snapshot.
+            ApplyResult(GetCappedResult(result));
         }
 
         /// <summary>

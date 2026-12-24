@@ -27,6 +27,8 @@ namespace osu.Game.Rulesets.Mania.Judgements
 
         public bool IsHolding(double currentTime) => getLastReport(currentTime).holding;
 
+        internal bool LatestHoldState => holdingState.Peek().holding;
+
         public bool DroppedHoldAfter(double time)
         {
             foreach (var state in holdingState)

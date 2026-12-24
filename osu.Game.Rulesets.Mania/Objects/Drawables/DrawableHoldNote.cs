@@ -213,7 +213,7 @@ namespace osu.Game.Rulesets.Mania.Objects.Drawables
             // this matters because some skin implementations like legacy skin
             // insert drawables in the hierarchy that are not a child of this DHO
             // (see `LegacyBodyPiece` and related machinations with `lightContainer` being added at column level)
-            isHolding.Value = Result.IsHolding(Time.Current);
+            isHolding.Value = HasLiveJudgement ? Result.LatestHoldState : Result.IsHolding(Time.Current);
             missingStartTime.Value = null;
             (bodyPiece.Drawable as IHoldNoteBody)?.Recycle();
         }
@@ -229,7 +229,7 @@ namespace osu.Game.Rulesets.Mania.Objects.Drawables
             if (Tail.Judged && !Tail.IsHit)
                 missingStartTime.Value ??= Tail.Result.TimeAbsolute;
 
-            isHolding.Value = Result.IsHolding(Time.Current);
+            isHolding.Value = HasLiveJudgement ? Result.LatestHoldState : Result.IsHolding(Time.Current);
 
             // Pad the full size container so its contents (i.e. the masking container) reach under the tail.
             // This is required for the tail to not be masked away, since it lies outside the bounds of the hold note.
@@ -351,12 +351,15 @@ namespace osu.Game.Rulesets.Mania.Objects.Drawables
             // the user has released too early (before the tail).
             //
             // In such a case, we want to record this against the DrawableHoldNoteBody.
-            if (isHolding.Value)
+            // A press and release can now both precede the next visual update.
+            if (HasLiveJudgement ? Result.LatestHoldState : isHolding.Value)
             {
                 Tail.UpdateResult();
                 Body.TriggerResult(Tail.IsHit);
 
                 Result.ReportHoldState(Time.Current, false);
+                if (HasLiveJudgement && Tail.Judged)
+                    UpdateResult(false);
             }
         }
 

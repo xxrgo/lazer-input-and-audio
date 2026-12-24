@@ -56,8 +56,10 @@ namespace osu.Game.Rulesets.UI
 
         protected override bool OnMouseMove(MouseMoveEvent e)
         {
-            var play = Framework.Latency.LatencyLab.Current;
-            RecordFrame(play is { EventTicks: > 0 } && play.Has(Framework.Latency.LatencyMode.ContinuousInput));
+            var frameClock = Clock as FrameStabilityContainer;
+            var play = frameClock?.LiveTimeline;
+            bool tracking = pressedActions.Count != 0 && frameClock?.Judgement?.RecordSliderMotion == true;
+            RecordFrame(play is { EventTicks: > 0 } && (tracking || play.Has(Framework.Latency.LatencyMode.ContinuousInput)));
             return base.OnMouseMove(e);
         }
 
@@ -88,7 +90,7 @@ namespace osu.Game.Rulesets.UI
 
             if (frame != null)
             {
-                if (Clock is FrameStabilityContainer { LiveTimeline: { } play } && play.Has(Framework.Latency.LatencyMode.EventTime))
+                if (Clock is FrameStabilityContainer { LiveTimeline.UsesEventTime: true })
                 {
                     target.Replay.PreserveInputTime = true;
                     if (last != null && frame.Time < last.Time)

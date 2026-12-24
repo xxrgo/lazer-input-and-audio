@@ -91,6 +91,7 @@ namespace osu.Framework.Platform.Windows
                     return;
                 }
 
+                using var scheduling = MultimediaScheduling.TryEnter(play.Mode);
                 play.Native = true;
                 nint stopHandle = stopEvent.SafeWaitHandle.DangerousGetHandle();
                 while (!stopping && play.IsLive)

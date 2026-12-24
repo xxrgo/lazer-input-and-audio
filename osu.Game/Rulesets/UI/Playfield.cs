@@ -112,6 +112,7 @@ namespace osu.Game.Rulesets.UI
         private readonly HitObjectEntryManager entryManager = new HitObjectEntryManager();
 
         private readonly Stack<HitObjectLifetimeEntry> judgedEntries;
+        private double lastLiveJudgement = double.NegativeInfinity;
 
         /// <summary>
         /// Creates a new <see cref="Playfield"/>.
@@ -271,6 +272,15 @@ namespace osu.Game.Rulesets.UI
                     if (mod is IUpdatableByPlayfield updatable)
                         updatable.Update(this);
                 }
+            }
+
+            // A break or focus change may already have detached the reader.
+            // Only a rewind can undo a live result during forward catch-up.
+            if (lastLiveJudgement > double.NegativeInfinity)
+            {
+                if (Time.Current < lastLiveJudgement && Clock is FrameStabilityContainer { IsRewinding: false, ReplayInputHandler: null })
+                    return;
+                lastLiveJudgement = double.NegativeInfinity;
             }
 
             // When rewinding, revert future judgements in the reverse order.
@@ -482,6 +492,8 @@ namespace osu.Game.Rulesets.UI
         {
             Debug.Assert(result != null && drawable.Entry?.Result == result && result.RawTime != null);
             judgedEntries.Push(drawable.Entry.AsNonNull());
+            if (Clock is FrameStabilityContainer { UsesLiveInputTime: true, LiveTimeline.EventTicks: > 0 })
+                lastLiveJudgement = Math.Max(lastLiveJudgement, result.RawTime.Value);
 
             NewResult?.Invoke(drawable, result);
         }

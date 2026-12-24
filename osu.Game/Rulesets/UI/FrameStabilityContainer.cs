@@ -28,6 +28,19 @@ namespace osu.Game.Rulesets.UI
         public ReplayInputHandler? ReplayInputHandler { get; set; }
 
         internal GameplayTimeline? LiveTimeline { get; set; }
+        internal LiveJudgement.Session? Judgement { get; set; }
+        internal bool UsesLiveInputTime => LiveTimeline is { IsLive: true, UsesEventTime: true } && !IsRewinding && !hasReplayAttached;
+        public bool IsJudgingLive => Judgement?.Active == true && !IsRewinding && !hasReplayAttached;
+        public bool ReplayUsesInputTime { get; internal set; }
+
+        internal void EndLiveInput()
+        {
+            var play = LiveTimeline;
+            LiveTimeline = null;
+            Judgement?.Dispose();
+            Judgement = null;
+            LatencyLab.EndPlay(play);
+        }
 
         // Only hold automatic expiry. A queued press uses the unmodified hit windows.
         public double AutomaticExpiryDelay => LiveTimeline?.Has(LatencyMode.ExpiryGuard) == true && !hasReplayAttached ? 4 * Math.Abs(Rate) : 0;
@@ -133,6 +146,9 @@ namespace osu.Game.Rulesets.UI
                 UpdateSubTreeMasking();
             } while (state == PlaybackState.RequiresCatchUp && stopwatch.ElapsedMilliseconds < max_catchup_milliseconds);
 
+            // A catch-up can span multiple real frames. Keep live state through
+            // those slices so a later slice cannot unwind already accepted input.
+            Judgement?.Refresh(!hasReplayAttached && !IsRewinding && !IsPaused.Value && IsRunning && state != PlaybackState.NotValid);
             return true;
         }
 
@@ -302,10 +318,8 @@ namespace osu.Game.Rulesets.UI
             {
                 // Time.Current is also used by hit testing, notelock, replay recording,
                 // mania hold releases and JudgementResult.RawTime during synchronous input.
-                var play = LiveTimeline;
-                if (play != null && !hasReplayAttached && !IsRewinding && play.Has(LatencyMode.EventTime) &&
-                    play.Clock.Ready && play.EventTicks is > 0 and var ticks)
-                    return play.Clock.At(ticks);
+                if (UsesLiveInputTime && LiveTimeline!.EventTime is double time)
+                    return time;
 
                 return framedClock.CurrentTime;
             }
@@ -335,6 +349,13 @@ namespace osu.Game.Rulesets.UI
         IBindable<bool> IFrameStableClock.WaitingOnFrames => waitingOnFrames;
 
         #endregion
+
+        protected override void Dispose(bool isDisposing)
+        {
+            if (isDisposing)
+                EndLiveInput();
+            base.Dispose(isDisposing);
+        }
 
         private enum PlaybackState
         {

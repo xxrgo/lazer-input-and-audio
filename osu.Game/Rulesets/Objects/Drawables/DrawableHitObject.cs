@@ -755,7 +755,7 @@ namespace osu.Game.Rulesets.Objects.Drawables
         /// </summary>
         /// <param name="userTriggered">Whether the user triggered this process.</param>
         /// <returns>Whether a scoring result has occurred from this <see cref="DrawableHitObject"/> or any nested <see cref="DrawableHitObject"/>.</returns>
-        protected bool UpdateResult(bool userTriggered)
+        protected internal bool UpdateResult(bool userTriggered)
         {
             // It's possible for input to get into a bad state when rewinding gameplay, so results should not be processed
             if ((Clock as IGameplayClock)?.IsRewinding == true)
@@ -770,6 +770,15 @@ namespace osu.Game.Rulesets.Objects.Drawables
         }
 
         protected double AutomaticExpiryDelay => (Clock as FrameStabilityContainer)?.AutomaticExpiryDelay ?? 0;
+
+        protected bool HasLiveJudgement => Clock is FrameStabilityContainer { IsJudgingLive: true };
+
+        protected bool TryConsumeLiveResult(out HitResult result)
+        {
+            result = HitResult.None;
+            return Clock is FrameStabilityContainer { IsJudgingLive: true, Judgement: { } session } &&
+                   session.TryConsume(HitObject, Time.Current, out result);
+        }
 
         /// <summary>
         /// Checks if a scoring result has occurred for this <see cref="DrawableHitObject"/>.

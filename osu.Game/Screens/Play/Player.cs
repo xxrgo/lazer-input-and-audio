@@ -571,11 +571,12 @@ namespace osu.Game.Screens.Play
             {
                 liveTimeline = LatencyLab.BeginPlay();
                 frameClock.LiveTimeline = liveTimeline;
+                if (liveTimeline.Has(LatencyMode.IndependentJudgement))
+                    frameClock.Judgement = new LiveJudgement.Session(DrawableRuleset, liveTimeline);
             }
             else if (!enabled && liveTimeline != null)
             {
-                frameClock.LiveTimeline = null;
-                LatencyLab.EndPlay(liveTimeline);
+                frameClock.EndLiveInput();
                 liveTimeline = null;
             }
         }
@@ -1196,8 +1197,8 @@ namespace osu.Game.Screens.Play
             // never consume history from the player's physical pointer.
             latencyOwner = GameplayState.Ruleset.ShortName is "osu" or "mania" &&
                            !GameplayState.Mods.Any(mod => mod.Acronym == "AP");
-            if (latencyOwner && !DrawableRuleset.HasReplayLoaded.Value)
-                latencyProfiles?.Enter(this);
+            latencyProfiles?.Enter(this);
+            GameplayClockContainer.OnSeek += resetLiveInput;
             updateGameplayState();
 
             GameplayClockContainer.FadeInFromZero(750, Easing.OutQuint);
@@ -1332,9 +1333,22 @@ namespace osu.Game.Screens.Play
         /// <param name="score">The <see cref="ScoreInfo"/> to be displayed in the results screen.</param>
         protected abstract IOsuScreen CreateResults(ScoreInfo score);
 
+        private void resetLiveInput()
+        {
+            // A skip or retry invalidates the previous time map, pressed keys and
+            // queued judgements together. Initial Reset has no samples to discard.
+            if (liveTimeline?.Clock.Ready != true || !liveTimeline.Has(LatencyMode.IndependentJudgement))
+                return;
+
+            setLiveTracking(false);
+            updateGameplayState();
+        }
+
         private void fadeOut()
         {
             latencyOwner = false;
+            if (GameplayClockContainer != null)
+                GameplayClockContainer.OnSeek -= resetLiveInput;
             setLiveTracking(false);
             latencyProfiles?.Leave(this);
 

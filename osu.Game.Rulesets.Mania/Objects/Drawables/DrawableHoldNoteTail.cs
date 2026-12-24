@@ -62,13 +62,11 @@ namespace osu.Game.Rulesets.Mania.Objects.Drawables
         protected override HitResult GetCappedResult(HitResult result)
         {
             // If the head wasn't hit or the hold note was broken, cap the max score to Meh.
-            bool hasComboBreak = !HoldNote.Head.IsHit || HoldNote.Body.HasHoldBreak;
-
-            if (result > HitResult.Meh && hasComboBreak)
-                return HitResult.Meh;
-
-            return result;
+            return CapRelease(result, !HoldNote.Head.IsHit || HoldNote.Body.HasHoldBreak);
         }
+
+        internal static HitResult CapRelease(HitResult result, bool hasComboBreak)
+            => result > HitResult.Meh && hasComboBreak ? HitResult.Meh : result;
 
         public override bool OnPressed(KeyBindingPressEvent<ManiaAction> e) => false; // Handled by the hold note
 

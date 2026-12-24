@@ -65,6 +65,18 @@ namespace osu.Game.Rulesets.Osu.UI
 
         protected override PassThroughInputManager CreateInputManager() => new OsuInputManager(Ruleset.RulesetInfo);
 
+        protected override LiveJudgement? CreateLiveJudgement(LiveJudgement.Frame frame)
+        {
+            // Dynamic transforms, input interceptors and replacement slider
+            // judgements need the live drawable or mod state during dispatch.
+            if (Playfield.HitPolicy is not StartTimeOrderedHitPolicy || !KeyBindingInputManager.AllowGameplayInputs ||
+                !KeyBindingInputManager.AllowUserCursorMovement ||
+                Mods.Any(m => m is IUpdatableByPlayfield or OsuModClassic or OsuModStrictTracking or ModAutoplay))
+                return null;
+
+            return new OsuLiveJudgement(KeyBindingInputManager, Playfield, frame);
+        }
+
         public override PlayfieldAdjustmentContainer CreatePlayfieldAdjustmentContainer() => new OsuPlayfieldAdjustmentContainer { AlignWithStoryboard = true };
 
         protected override ResumeOverlay CreateResumeOverlay()

@@ -36,23 +36,12 @@ namespace osu.Game.Rulesets.Osu.UI
                     blockingObject = obj;
             }
 
-            if (blockingObject != null)
-            {
-                // A hit is disallowed if:
-                // 1. The last blocking hitobject has not yet been judged.
-                // 2. The current time is before the last hitobject's start time.
-                //
-                // Hits at exactly the same time as the blocking hitobject are allowed for maps that contain simultaneous hitobjects (e.g. /b/372245).
-                if (!blockingObject.Judged && time < blockingObject.HitObject.StartTime)
-                    return ClickAction.Shake;
-            }
-
-            // Generally when the user has hit way too early.
-            if (result == HitResult.None)
-                return ClickAction.Shake;
-
-            return ClickAction.Hit;
+            return Check(time, result, blockingObject is { Judged: false } ? blockingObject.HitObject.StartTime : null);
         }
+
+        // Equality is allowed for simultaneous objects (e.g. /b/372245).
+        internal static ClickAction Check(double time, HitResult result, double? unjudgedBlocker)
+            => time < unjudgedBlocker || result == HitResult.None ? ClickAction.Shake : ClickAction.Hit;
 
         public void HandleHit(DrawableHitObject hitObject)
         {

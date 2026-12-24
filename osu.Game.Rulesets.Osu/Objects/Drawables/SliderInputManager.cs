@@ -53,6 +53,10 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
 
         private Vector2? screenSpaceMousePosition;
         private readonly DrawableSlider slider;
+        private int nextLiveCheckpoint;
+        private double lastCheckpointTime;
+        private bool sampledTailOpening;
+        private bool lastActionValid;
 
         public SliderInputManager(DrawableSlider slider)
         {
@@ -65,10 +69,28 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
         /// </summary>
         public override bool ReceivePositionalInputAt(Vector2 screenSpacePos) => true;
 
+        private bool judgingLive => Clock is FrameStabilityContainer { IsJudgingLive: true };
+
+        internal void PrepareLiveButton()
+        {
+            if (slider.IsAlive && !slider.AllJudged)
+                advanceCheckpoints();
+        }
+
+        // Binding dispatch has completed, so PressedActions now includes this
+        // change even if the pointer stayed still for the entire hold.
+        internal void OnLiveButton()
+        {
+            if (slider.IsAlive && !slider.AllJudged)
+                updateTracking(IsMouseInFollowArea(Tracking));
+        }
+
         protected override bool OnMouseMove(MouseMoveEvent e)
         {
+            if (judgingLive && slider.IsLoaded)
+                advanceCheckpoints();
             screenSpaceMousePosition = e.ScreenSpaceMousePosition;
-            if (LatencyLab.Current is { EventTicks: > 0 } play && play.Has(LatencyMode.ContinuousInput) && slider.IsLoaded)
+            if (slider.IsLoaded && (judgingLive || (LatencyLab.Current is { EventTicks: > 0 } play && play.Has(LatencyMode.ContinuousInput))))
                 updateTracking(IsMouseInFollowArea(Tracking));
             return base.OnMouseMove(e);
         }
@@ -76,7 +98,35 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
         protected override void Update()
         {
             base.Update();
+            if (judgingLive)
+                advanceCheckpoints();
             updateTracking(IsMouseInFollowArea(Tracking));
+        }
+
+        // During a hitch the ball keeps moving, even if neither hand does.
+        // Sample crossed checkpoints with the state *before* the next packet.
+        private void advanceCheckpoints()
+        {
+            var nested = slider.HitObject.NestedHitObjects;
+            while (nextLiveCheckpoint < nested.Count)
+            {
+                var obj = nested[nextLiveCheckpoint];
+                bool opening = obj is SliderTailCircle && !sampledTailOpening;
+                double at = opening
+                    ? Math.Max(lastCheckpointTime, obj.StartTime + SliderEventGenerator.TAIL_LENIENCY)
+                    : obj.StartTime;
+                if (at >= Time.Current) break;
+
+                // A stationary cursor can enter the follow area as the ball
+                // approaches the end, even after the lenient interval opened.
+                if (opening)
+                    sampledTailOpening = true;
+                else
+                    nextLiveCheckpoint++;
+                lastCheckpointTime = at;
+                if (at <= slider.Result.TrackingHistory.Peek().time) continue;
+                setTracking(at, lastActionValid && inFollowArea(Tracking, at));
+            }
         }
 
         public void PostProcessHeadJudgement(DrawableSliderHead head)
@@ -145,6 +195,8 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
 
         public void TryJudgeNestedObject(DrawableOsuHitObject nestedObject, double timeOffset)
         {
+            bool useHistory = judgingLive || Clock is FrameStabilityContainer { ReplayUsesInputTime: true, IsRewinding: false };
+            double earliest = nestedObject.HitObject.StartTime;
             switch (nestedObject)
             {
                 case DrawableSliderRepeat:
@@ -166,6 +218,8 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
                     if (lastTick?.Judged == false)
                         return;
 
+                    if (useHistory)
+                        earliest = Math.Max(earliest + SliderEventGenerator.TAIL_LENIENCY, lastTick?.HitObject.StartTime ?? double.NegativeInfinity);
                     break;
 
                 default:
@@ -177,15 +231,18 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
 
             double delay = (Clock as FrameStabilityContainer)?.AutomaticExpiryDelay ?? 0;
             bool following = Tracking;
-            if (LatencyLab.Current?.Has(LatencyMode.ContinuousInput | LatencyMode.EventTime) == true && timeOffset >= 0)
+            if (useHistory || (LatencyLab.Current is { UsesEventTime: true } play && play.Has(LatencyMode.ContinuousInput) && timeOffset >= 0))
             {
                 // Do not credit re-entry after the tick or penalise a departure
                 // after it. The history is newest first and starts at -infinity.
+                double at = Math.Min(Time.Current, nestedObject.HitObject.StartTime);
                 foreach (var sample in slider.Result.TrackingHistory)
                 {
-                    if (sample.time > nestedObject.HitObject.StartTime) continue;
+                    if (sample.time > at) continue;
                     following = sample.tracking;
-                    break;
+                    // For a tail, tracking at any point in its lenient interval
+                    // counts. A release just after it opened must not erase that.
+                    if (following || sample.time <= earliest) break;
                 }
             }
 
@@ -199,14 +256,16 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
         /// Whether the mouse is currently in the follow area.
         /// </summary>
         /// <param name="expanded">Whether to test against the maximum area of the follow circle.</param>
-        public bool IsMouseInFollowArea(bool expanded)
+        public bool IsMouseInFollowArea(bool expanded) => inFollowArea(expanded, Time.Current);
+
+        private bool inFollowArea(bool expanded, double time)
         {
             if (screenSpaceMousePosition is not Vector2 pos)
                 return false;
 
             float radius = getFollowRadius(expanded);
 
-            double followProgress = Math.Clamp((Time.Current - slider.HitObject.StartTime) / slider.HitObject.Duration, 0, 1);
+            double followProgress = Math.Clamp((time - slider.HitObject.StartTime) / slider.HitObject.Duration, 0, 1);
             Vector2 followCirclePosition = slider.HitObject.CurvePositionAt(followProgress);
             Vector2 mousePositionInSlider = slider.ToLocalSpace(pos) - slider.OriginPosition;
 
@@ -235,6 +294,9 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
         {
             if (gameplayClock?.IsRewinding == true)
             {
+                nextLiveCheckpoint = 0;
+                sampledTailOpening = false;
+                lastCheckpointTime = double.NegativeInfinity;
                 var trackingHistory = slider.Result.TrackingHistory;
                 while (trackingHistory.TryPeek(out var historyEntry) && Time.Current < historyEntry.time)
                     trackingHistory.Pop();
@@ -245,7 +307,10 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
                 return;
             }
 
-            bool wasTracking = Tracking;
+            // Catch-up frames can precede several already-dispatched inputs. Do
+            // not overwrite their history with the last key state in the batch.
+            if (judgingLive && slider.Result.TrackingHistory.Peek().time > Time.Current)
+                return;
 
             // from the point at which the head circle is hit, this will be non-null.
             // it may be null if the head circle was missed.
@@ -278,17 +343,22 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
                 lastPressedActions.Add(action);
             }
 
-            Tracking =
+            lastActionValid = validTrackingAction;
+            setTracking(Time.Current,
                 // even in an edge case where current time has exceeded the slider's time, we may not have finished judging.
                 // we don't want to potentially update from Tracking=true to Tracking=false at this point.
                 (!slider.AllJudged || Time.Current <= slider.HitObject.GetEndTime())
                 // in valid position range
                 && isValidTrackingPosition
                 // valid action
-                && validTrackingAction;
+                && validTrackingAction);
+        }
 
-            if (wasTracking != Tracking)
-                slider.Result.TrackingHistory.Push((Time.Current, Tracking));
+        private void setTracking(double time, bool tracking)
+        {
+            if (Tracking == tracking) return;
+            Tracking = tracking;
+            slider.Result.TrackingHistory.Push((time, tracking));
         }
 
         private OsuAction? getInitialHitAction() => slider.HeadCircle?.HitAction;
@@ -309,6 +379,10 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
 
         private void resetState(DrawableHitObject obj)
         {
+            nextLiveCheckpoint = 0;
+            sampledTailOpening = false;
+            lastCheckpointTime = double.NegativeInfinity;
+            lastActionValid = false;
             Tracking = false;
             timeToAcceptAnyKeyAfter = null;
             lastPressedActions.Clear();

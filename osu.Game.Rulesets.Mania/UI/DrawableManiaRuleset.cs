@@ -16,6 +16,7 @@ using osu.Game.Input.Handlers;
 using osu.Game.Replays;
 using osu.Game.Rulesets.Mania.Beatmaps;
 using osu.Game.Rulesets.Mania.Configuration;
+using osu.Game.Rulesets.Mania.Mods;
 using osu.Game.Rulesets.Mania.Objects;
 using osu.Game.Rulesets.Mania.Replays;
 using osu.Game.Rulesets.Mania.Skinning;
@@ -189,6 +190,14 @@ namespace osu.Game.Rulesets.Mania.UI
         public override int Variant => (int)(Beatmap.Stages.Count == 1 ? PlayfieldType.Single : PlayfieldType.Dual) + Beatmap.TotalColumns;
 
         protected override PassThroughInputManager CreateInputManager() => new ManiaInputManager(Ruleset.RulesetInfo, Variant);
+
+        protected override LiveJudgement? CreateLiveJudgement(LiveJudgement.Frame frame)
+        {
+            if (Mods.Any(m => m is ManiaModNoRelease or ModAutoplay))
+                return null;
+
+            return new ManiaLiveJudgement((ManiaInputManager)KeyBindingInputManager, Playfield, frame);
+        }
 
         public override DrawableHitObject<ManiaHitObject>? CreateDrawableRepresentation(ManiaHitObject h) => null;
 

@@ -154,8 +154,14 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
                 return;
             }
 
-            var result = ResultFor(timeOffset);
-            var clickAction = CheckHittable?.Invoke(this, Time.Current, result);
+            ClickAction? clickAction;
+            if (TryConsumeLiveResult(out var result))
+                clickAction = result == HitResult.None ? ClickAction.Shake : ClickAction.Hit;
+            else
+            {
+                result = ResultFor(timeOffset);
+                clickAction = CheckHittable?.Invoke(this, Time.Current, result);
+            }
 
             if (clickAction == ClickAction.Shake)
                 Shake();
@@ -300,7 +306,7 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
                         // later, presentation-only cursor read. Preserve normal input occlusion.
                         if (historical.HasValue ? ReceivePositionalInputAt(atPress) : IsHovered)
                         {
-                            if (historical.HasValue || (Framework.Latency.LatencyLab.Current is { EventTicks: > 0 } play && play.Has(Framework.Latency.LatencyMode.EventOrder)))
+                            if (historical.HasValue || Framework.Latency.LatencyLab.Current is { EventTicks: > 0, UsesEventOrder: true })
                                 ClosestPressPosition = atPress;
                             Hit();
                             HitAction ??= e.Action;

@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
@@ -31,6 +32,9 @@ namespace osu.Game.Rulesets.UI
         protected override bool AllowRightClickFromLongTouch => false;
 
         public readonly KeyBindingContainer<T> KeyBindingContainer;
+
+        internal IEnumerable<IKeyBinding> GameplayBindings => ((RulesetKeyBindingContainer)KeyBindingContainer).Mappings;
+        internal bool MouseDisabled => mouseDisabled.Value;
 
         [Resolved]
         private ScoreProcessor? scoreProcessor { get; set; }
@@ -92,6 +96,20 @@ namespace osu.Game.Rulesets.UI
 
                 case ReplayStatisticsFrameEvent statisticsStateChangeEvent:
                     scoreProcessor?.ResetFromReplayFrame(statisticsStateChangeEvent.Frame);
+                    break;
+
+                case not MousePositionChangeEvent when Clock is FrameStabilityContainer { IsJudgingLive: true } frame:
+                    var session = frame.Judgement!;
+                    session.BeginInput(Time.Current);
+                    if (!session.Active) return;
+                    try
+                    {
+                        base.HandleInputStateChange(inputStateChange);
+                    }
+                    finally
+                    {
+                        session.EndInput();
+                    }
                     break;
 
                 default:
@@ -217,6 +235,8 @@ namespace osu.Game.Rulesets.UI
 
         public partial class RulesetKeyBindingContainer : DatabasedKeyBindingContainer<T>
         {
+            internal IEnumerable<IKeyBinding> Mappings => KeyBindings;
+
             protected override bool HandleRepeats => false;
 
             public RulesetKeyBindingContainer(RulesetInfo ruleset, int variant, SimultaneousBindingMode unique)

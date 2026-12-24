@@ -17,6 +17,7 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Cursor;
 using osu.Framework.Input;
 using osu.Framework.Input.Events;
+using osu.Framework.Latency;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
 using osu.Game.Graphics.Cursor;
@@ -318,6 +319,8 @@ namespace osu.Game.Rulesets.UI
 
             replayInputManager.ReplayInputHandler = handler;
             frameStabilityContainer.ReplayInputHandler = handler;
+            frameStabilityContainer.ReplayUsesInputTime = replayScore?.Replay.PreserveInputTime == true &&
+                                                          LatencyLab.Has(LatencyMode.IndependentJudgement);
 
             HasReplayLoaded.Value = replayInputManager.ReplayInputHandler != null;
 
@@ -415,6 +418,12 @@ namespace osu.Game.Rulesets.UI
     [Cached(typeof(DrawableRuleset))]
     public abstract partial class DrawableRuleset : CompositeDrawable
     {
+        /// <summary>
+        /// Capture the active hit targets and bindings on Update. Return null for
+        /// rulesets and mods that require the normal drawable judgement path.
+        /// </summary>
+        protected internal virtual LiveJudgement CreateLiveJudgement(LiveJudgement.Frame frame) => null;
+
         /// <summary>
         /// Invoked when a <see cref="JudgementResult"/> has been applied by a <see cref="DrawableHitObject"/>.
         /// </summary>

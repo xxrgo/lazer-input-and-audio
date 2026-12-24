@@ -2,29 +2,36 @@
 
 using System;
 using System.Diagnostics;
+using System.Threading;
 
 namespace osu.Framework.Latency
 {
     /// <summary>
     /// Maps the monotonic capture clock to the already offset-adjusted ruleset clock.
-    /// The update thread owns the history. An input drained late keeps its original segment.
+    /// Update publishes anchors. Both judgement and dispatch read the segment at capture.
     /// </summary>
     public sealed class InputTimeMap
     {
         private readonly record struct Segment(long Ticks, double MapTime, double Rate);
         private readonly Segment[] history = new Segment[256];
+        private readonly Lock gate = new Lock();
         private int head;
         private int count;
 
         public bool Ready => count != 0;
 
-        public void Reset() => count = head = 0;
+        public void Reset()
+        {
+            lock (gate)
+                count = head = 0;
+        }
 
         public void Anchor(long ticks, double mapTime, double rate)
         {
             if (!double.IsFinite(mapTime) || !double.IsFinite(rate))
                 return;
 
+            using var scope = gate.EnterScope();
             if (count > 0 && history[head].Ticks == ticks)
             {
                 history[head] = new Segment(ticks, mapTime, rate);
@@ -38,6 +45,7 @@ namespace osu.Framework.Latency
 
         public double At(long ticks)
         {
+            using var scope = gate.EnterScope();
             int i = head;
             for (int n = 1; n < count && ticks < history[i].Ticks; n++)
                 i = (i + history.Length - 1) % history.Length;

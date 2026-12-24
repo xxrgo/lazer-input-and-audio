@@ -31,9 +31,9 @@ namespace osu.Framework.Latency
     /// A single play's live input. The producer publishes the most recent position to draw
     /// while the update thread owns the batch it just detached. Draw never drains the queue.
     /// </summary>
-    public sealed class GameplayTimeline
+    public sealed partial class GameplayTimeline
     {
-        private const LatencyMode mergedInput = LatencyMode.NativeInput | LatencyMode.EventOrder;
+        private const LatencyMode mergedInput = LatencyMode.NativeInput | LatencyMode.EventOrder | LatencyMode.IndependentJudgement;
 
         private readonly Lock gate = new Lock();
         private List<CapturedInput> pending = new List<CapturedInput>(128);
@@ -61,6 +61,9 @@ namespace osu.Framework.Latency
         [ThreadStatic]
         private static Vector2? historicalPosition;
 
+        [ThreadStatic]
+        private static double? eventTime;
+
         public static Vector2? HistoricalPosition => historicalPosition;
 
         public LatencyMode Mode { get; }
@@ -70,6 +73,8 @@ namespace osu.Framework.Latency
         public InputTimeMap Clock { get; } = new InputTimeMap();
 
         public bool Has(LatencyMode feature) => (Mode & feature) == feature;
+        public bool UsesEventTime => (Mode & (LatencyMode.EventTime | LatencyMode.IndependentJudgement)) != 0;
+        public bool UsesEventOrder => (Mode & (LatencyMode.EventOrder | LatencyMode.IndependentJudgement)) != 0;
         internal bool UsesMergedQueue => (Mode & mergedInput) != 0;
         internal bool UsesTimeline => UsesMergedQueue || Has(LatencyMode.LateCursor);
         internal bool Accepting => accepting && !closed;
@@ -77,6 +82,7 @@ namespace osu.Framework.Latency
         public bool IsLive => !closed;
         internal static readonly AutoResetEvent InputReady = new AutoResetEvent(false);
         public long EventTicks => dispatchOwner == this ? dispatch.Ticks : 0;
+        public double? EventTime => EventTicks > 0 && Clock.Ready ? eventTime ??= Clock.At(dispatch.Ticks) : null;
 
         public CursorSample Latest
         {
@@ -100,11 +106,15 @@ namespace osu.Framework.Latency
             {
                 if (closed || size.X < 1 || size.Y < 1) return;
 
+                Vector2 max = min + size - Vector2.One;
+                if (minimum != min || maximum != max)
+                    judge?.Invalidate();
                 minimum = min;
-                maximum = min + size - Vector2.One;
+                maximum = max;
                 if (!accepting)
                 {
                     latest = new CursorSample(Vector2.Clamp(seed, minimum, maximum), 0, 0);
+                    drainedPosition = latest;
                     remember(latest);
                     accepting = true;
                 }
@@ -115,12 +125,15 @@ namespace osu.Framework.Latency
 
         internal void Close()
         {
+            IJudge? previous;
             lock (gate)
             {
                 closed = true;
                 accepting = false;
                 pending.Clear();
+                previous = judge;
             }
+            previous?.Dispose();
         }
 
         // The old capture window can disappear before a physical release reaches
@@ -164,7 +177,8 @@ namespace osu.Framework.Latency
 
                 if (observeOnly) return false;
                 pending.Add(input);
-                NotifyUpdate(change);
+                if (judge?.Notify(input) != true)
+                    NotifyUpdate(change);
                 return true;
             }
         }
@@ -181,10 +195,13 @@ namespace osu.Framework.Latency
         {
             consuming.Clear();
             lock (gate)
+            {
+                judge?.Detach();
                 (consuming, pending) = (pending, consuming);
+            }
 
             if (consuming.Count > 1)
-                consuming.Sort(Has(LatencyMode.EventOrder) ? compareTime : compareHandler);
+                consuming.Sort(UsesEventOrder ? compareTime : compareHandler);
 
             return consuming;
         }
@@ -210,11 +227,14 @@ namespace osu.Framework.Latency
         }
 
         private static int compareTime(CapturedInput a, CapturedInput b)
+            => compareTime(a.Ticks, a.IsMotion, a.Sequence, b.Ticks, b.IsMotion, b.Sequence);
+
+        private static int compareTime(long ticks, bool motion, long seq, long otherTicks, bool otherMotion, long otherSeq)
         {
-            int byTime = a.Ticks.CompareTo(b.Ticks);
+            int byTime = ticks.CompareTo(otherTicks);
             if (byTime != 0) return byTime;
-            if (a.IsMotion != b.IsMotion) return a.IsMotion ? -1 : 1;
-            return a.Sequence.CompareTo(b.Sequence);
+            if (motion != otherMotion) return motion ? -1 : 1;
+            return seq.CompareTo(otherSeq);
         }
 
         private static int compareHandler(CapturedInput a, CapturedInput b)
@@ -227,17 +247,22 @@ namespace osu.Framework.Latency
         // Scope the stamp to that call so repeats, other hosts and replays cannot inherit it.
         internal void Apply(CapturedInput input, InputState state, IInputStateChangeHandler handler)
         {
+            // A callback earlier in this batch can end the play or seek.
+            if (closed) return;
+
             var previous = dispatchOwner;
             var last = dispatch;
             var previousPosition = historicalPosition;
+            var previousTime = eventTime;
             dispatchOwner = this;
             dispatch = input;
             historicalPosition = null;
+            eventTime = null;
             try
             {
                 // Never defer motion. A producer resuming after another update
                 // can still deliver a button stamped before the current cursor.
-                if (Has(LatencyMode.EventOrder) && input.Ticks < AppliedMotionTicks)
+                if (UsesEventOrder && input.Ticks < AppliedMotionTicks)
                 {
                     if (input.Change is MousePositionAbsoluteInput old)
                     {
@@ -257,12 +282,25 @@ namespace osu.Framework.Latency
                 if (input.IsMotion)
                 {
                     AppliedMotionTicks = input.Ticks;
-                    if (Has(LatencyMode.EventOrder))
-                        remember(new CursorSample(state.Mouse.Position, input.Ticks, input.Sequence));
+                    if (UsesEventOrder)
+                    {
+                        var sample = new CursorSample(state.Mouse.Position, input.Ticks, input.Sequence);
+                        remember(sample);
+                        if (Has(LatencyMode.IndependentJudgement))
+                        {
+                            lock (gate)
+                            {
+                                drainedPosition = sample;
+                                judge?.Invalidate();
+                            }
+                        }
+                    }
                 }
             }
             finally
             {
+                judge?.Finish(input.Sequence);
+                eventTime = previousTime;
                 historicalPosition = previousPosition;
                 dispatch = last;
                 dispatchOwner = previous;
