@@ -12,9 +12,11 @@ if (Test-Path -LiteralPath $Output) {
     throw "Use a new output directory. $Output already exists."
 }
 
+# The compiler maps source paths, but Sentry also writes ProjectDir directly to assembly metadata.
+# Use fresh intermediates so the package cannot reuse metadata from a local development build.
 dotnet publish (Join-Path $root 'osu.Desktop\osu.Desktop.csproj') -c Release -r win-x64 --self-contained true `
     -p:PublishProfile=InputAudio -p:DebugType=none -p:DebugSymbols=false -p:ContinuousIntegrationBuild=true `
-    "-p:PathMap=$root\=/_/" -o $publish
+    "-p:PathMap=$root\=/_/" -p:ProjectDir=/_/ --artifacts-path (Join-Path $Output 'build') -o $publish
 if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed.' }
 
 # Keep the package list explicit. In particular, osu.Game.Resources.dll contains separately licensed fonts.
