@@ -70,4 +70,9 @@ bash "$root/Prepare.sh" "$base"
 cmp "$bin/InputAudio.dll" "$publish/InputAudio.dll"
 cmp "$bin/osu.Framework.dll" "$publish/osu.Framework.dll"
 cmp "$bin/osu.Game.Resources.dll" "$publish/osu.Game.Resources.dll"
+if [[ "$rid" == osx-* ]]; then
+    # Verify both a managed dependency and the relocated app, not just its host.
+    codesign --verify --strict "$bin/Microsoft.CSharp.dll"
+    codesign --verify --deep --strict "$root/InputAudio.app"
+fi
 reject

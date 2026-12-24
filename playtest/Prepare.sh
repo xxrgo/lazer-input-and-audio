@@ -82,9 +82,17 @@ if [[ "$rid" == osx-* ]]; then
 </dict>
 </plist>
 PLIST
-    # Local ad-hoc signature for the new bundle. Leave the installed app alone.
+    # The .NET host needs its libraries and manifests beside the executable.
+    # macOS treats these as nested code. Sign unsigned copies before the bundle,
+    # preserving signatures copied from the installed app.
+    for component in "$bin"/* "$bin"/*/*; do
+        [[ -f "$component" && "$component" != "$bin/InputAudio" ]] || continue
+        if ! codesign --display "$component" 2>/dev/null; then
+            codesign --sign - "$component"
+        fi
+    done
     codesign --force --sign - "$output"
-    codesign --verify --strict "$output"
+    codesign --verify --deep --strict "$output"
 fi
 mv "$output" "$target"
 rmdir "$work"
