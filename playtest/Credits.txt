@@ -1,0 +1,23 @@
+Input and audio playtest
+https://github.com/xxrgo/lazer-input-and-audio
+
+Unofficial build by xxrgo. Based on osu! by ppy Pty Ltd and contributors.
+The game and framework changes cover input, rendering and audio timing.
+The game and framework MIT licences are included in this folder.
+
+The Windows host uses .NET by the .NET Foundation and contributors.
+Roboto and Roboto Condensed are by Google, under the Apache License 2.0.
+Font Awesome 5 Free is by Fonticons, Inc. The framework uses bitmap versions
+of the icons. Icons are CC BY 4.0, fonts are SIL OFL 1.1 and code is MIT.
+https://fontawesome.com/license/free
+https://creativecommons.org/licenses/by/4.0/
+https://openfontlicense.org/open-font-license-official-text/
+
+Game resources by ppy Pty Ltd and contributors come from the player's own
+installation. They are copied locally without modification. The main resource
+licence is CC BY-NC 4.0. Some fonts have separate terms.
+https://github.com/ppy/osu-resources/blob/1559a7073c54fefd127cd12a730562ac0ad851f0/README.md#licence
+https://creativecommons.org/licenses/by-nc/4.0/
+
+This project is independent of ppy Pty Ltd. The osu! and ppy names and
+trademarks belong to their respective owners.
