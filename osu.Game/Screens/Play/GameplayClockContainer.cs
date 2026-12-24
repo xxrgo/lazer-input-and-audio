@@ -51,6 +51,8 @@ namespace osu.Game.Screens.Play
         /// </summary>
         protected readonly FramedBeatmapClock GameplayClock;
 
+        internal long SampleTicks => GameplayClock.SampleTicks;
+
         protected override Container<Drawable> Content { get; } = new Container { RelativeSizeAxes = Axes.Both };
 
         /// <summary>

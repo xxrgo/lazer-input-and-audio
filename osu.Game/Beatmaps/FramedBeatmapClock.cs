@@ -9,6 +9,7 @@ using osu.Framework.Allocation;
 using osu.Framework.Audio;
 using osu.Framework.Bindables;
 using osu.Framework.Graphics;
+using osu.Framework.Latency;
 using osu.Framework.Timing;
 using osu.Game.Configuration;
 using osu.Game.Database;
@@ -35,6 +36,13 @@ namespace osu.Game.Beatmaps
         private readonly FramedOffsetClock? userBeatmapOffsetClock;
 
         private readonly IFrameBasedClock finalClockSource;
+        internal long SampleTicks { get; private set; }
+
+        private void sampleClock()
+        {
+            finalClockSource.ProcessFrame();
+            SampleTicks = Stopwatch.GetTimestamp();
+        }
 
         private Bindable<double>? userAudioOffset;
 
@@ -80,6 +88,7 @@ namespace osu.Game.Beatmaps
             interpolatedTrack = new InterpolatingFramedClock(decoupledTrack)
             {
                 DriftRecoveryHalfLife = 80,
+                OutputMode = applyOffsets ? LatencyLab.Mode : LatencyMode.Stock,
             };
 
             if (applyOffsets)
@@ -160,6 +169,13 @@ namespace osu.Game.Beatmaps
             switch (RuntimeInfo.OS)
             {
                 case RuntimeInfo.Platform.Windows:
+                    if (audioManager.UsingGlobalMixer.Value && OutputTimeline.Device?.PlatformOffset(LatencyLab.Mode) is double correction)
+                    {
+                        // The stock interpolator follows the average of the stepped
+                        // position. The output follower already corrects the block phase.
+                        platformOffsetClock.Offset = correction;
+                        return;
+                    }
                     platformOffsetClock.Offset = WINDOWS_BASE_AUDIO_OFFSET;
 
                     if (audioManager.UseExperimentalWasapi.Value)
@@ -176,7 +192,20 @@ namespace osu.Game.Beatmaps
         {
             base.Update();
 
-            finalClockSource.ProcessFrame();
+            if (applyOffsets && (interpolatedTrack.OutputMode != LatencyLab.Mode || LatencyLab.Mode != LatencyMode.Stock))
+            {
+                interpolatedTrack.OutputMode = LatencyLab.Mode;
+                updatePlatformOffset();
+            }
+
+            sampleClock();
+
+            if (LatencyLab.Current?.Statistics is { } stats && platformOffsetClock != null && decoupledTrack.IsRunning &&
+                decoupledTrack.CurrentTime > 0 && interpolatedTrack.SourceBlock is { Ready: true } block)
+            {
+                double heard = decoupledTrack.CurrentTime + (block.Adjustment(SampleTicks, true) - block.PaddingMs) * Rate;
+                stats.ClockDifference(platformOffsetClock.CurrentTime - heard);
+            }
 
             if (Clock.ElapsedFrameTime != 0)
                 IsRewinding = Clock.ElapsedFrameTime < 0;
@@ -200,26 +229,33 @@ namespace osu.Game.Beatmaps
 
         #region Delegation of IAdjustableClock / ISourceChangeableClock to decoupled clock.
 
-        public void ChangeSource(IClock? source) => decoupledTrack.ChangeSource(source);
+        public void ChangeSource(IClock? source)
+        {
+            interpolatedTrack.ResetOutputTracking();
+            decoupledTrack.ChangeSource(source);
+        }
 
         public IClock Source => decoupledTrack.Source;
 
         public void Reset()
         {
+            interpolatedTrack.ResetOutputTracking();
             decoupledTrack.Reset();
-            finalClockSource.ProcessFrame();
+            sampleClock();
         }
 
         public void Start()
         {
+            interpolatedTrack.ResetOutputTracking();
             decoupledTrack.Start();
-            finalClockSource.ProcessFrame();
+            sampleClock();
         }
 
         public void Stop()
         {
+            interpolatedTrack.ResetOutputTracking();
             decoupledTrack.Stop();
-            finalClockSource.ProcessFrame();
+            sampleClock();
         }
 
         public bool Seek(double position)
@@ -231,8 +267,9 @@ namespace osu.Game.Beatmaps
                 return true;
             }
 
+            interpolatedTrack.ResetOutputTracking();
             bool success = decoupledTrack.Seek(position - TotalAppliedOffset);
-            finalClockSource.ProcessFrame();
+            sampleClock();
 
             return success;
         }
