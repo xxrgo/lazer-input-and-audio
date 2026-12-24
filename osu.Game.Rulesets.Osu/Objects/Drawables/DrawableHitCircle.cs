@@ -140,7 +140,7 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
 
             if (!userTriggered)
             {
-                if (!HitObject.HitWindows.CanBeHit(timeOffset))
+                if (!HitObject.HitWindows.CanBeHit(timeOffset - AutomaticExpiryDelay))
                 {
                     ApplyResult((r, position) =>
                     {
@@ -283,19 +283,25 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
                 {
                     case OsuAction.LeftButton:
                     case OsuAction.RightButton:
+                        var historical = Framework.Latency.GameplayTimeline.HistoricalPosition;
+                        Vector2 atPress = historical ?? e.ScreenSpaceMousePosition;
                         if (ClosestPressPosition is Vector2 curClosest)
                         {
                             float oldDist = Vector2.DistanceSquared(curClosest, ScreenSpaceDrawQuad.Centre);
-                            float newDist = Vector2.DistanceSquared(e.ScreenSpaceMousePosition, ScreenSpaceDrawQuad.Centre);
+                            float newDist = Vector2.DistanceSquared(atPress, ScreenSpaceDrawQuad.Centre);
 
                             if (newDist < oldDist)
-                                ClosestPressPosition = e.ScreenSpaceMousePosition;
+                                ClosestPressPosition = atPress;
                         }
                         else
-                            ClosestPressPosition = e.ScreenSpaceMousePosition;
+                            ClosestPressPosition = atPress;
 
-                        if (IsHovered)
+                        // The event position is the sample at the action, independent of the
+                        // later, presentation-only cursor read. Preserve normal input occlusion.
+                        if (historical.HasValue ? ReceivePositionalInputAt(atPress) : IsHovered)
                         {
+                            if (historical.HasValue || (Framework.Latency.LatencyLab.Current is { EventTicks: > 0 } play && play.Has(Framework.Latency.LatencyMode.EventOrder)))
+                                ClosestPressPosition = atPress;
                             Hit();
                             HitAction ??= e.Action;
                             return true;

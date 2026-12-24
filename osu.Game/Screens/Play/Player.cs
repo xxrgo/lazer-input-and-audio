@@ -15,6 +15,7 @@ using osu.Framework.Bindables;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
+using osu.Framework.Latency;
 using osu.Framework.Logging;
 using osu.Framework.Screens;
 using osu.Framework.Threading;
@@ -216,7 +217,12 @@ namespace osu.Game.Screens.Play
 
             HealthProcessor.NewJudgement += _ => HealthProcessor.PopulateScore(Score.ScoreInfo);
 
-            gameActive.BindValueChanged(_ => updatePauseOnFocusLostState(), true);
+            gameActive.BindValueChanged(_ =>
+            {
+                updatePauseOnFocusLostState();
+                if (latencyOwner)
+                    updateGameplayState();
+            }, true);
         }
 
         /// <summary>
@@ -551,10 +557,35 @@ namespace osu.Game.Screens.Play
             HUDOverlay.InputCountController.IsCounting.Value = !isBreakTime.NewValue;
         }
 
+        private bool latencyOwner;
+        private GameplayTimeline liveTimeline;
+        [Resolved(CanBeNull = true)]
+        private LatencyProfiles latencyProfiles { get; set; }
+
+        private void setLiveTracking(bool enabled)
+        {
+            if (latencyProfiles == null || DrawableRuleset?.FrameStableClock is not FrameStabilityContainer frameClock)
+                return;
+
+            if (enabled && liveTimeline == null && (LatencyLab.Mode != LatencyMode.Stock || TimingStatistics.Enabled))
+            {
+                liveTimeline = LatencyLab.BeginPlay();
+                frameClock.LiveTimeline = liveTimeline;
+            }
+            else if (!enabled && liveTimeline != null)
+            {
+                frameClock.LiveTimeline = null;
+                LatencyLab.EndPlay(liveTimeline);
+                liveTimeline = null;
+            }
+        }
+
         private void updateGameplayState()
         {
             bool inGameplay = !DrawableRuleset.HasReplayLoaded.Value && !GameplayState.HasPassed && !GameplayState.HasFailed;
             bool inBreak = breakTracker.IsBreakTime.Value || DrawableRuleset.IsPaused.Value;
+
+            setLiveTracking(latencyOwner && gameActive.Value && inGameplay && !inBreak);
 
             if (inGameplay)
                 playingState.Value = inBreak ? LocalUserPlayingState.Break : LocalUserPlayingState.Playing;
@@ -837,6 +868,7 @@ namespace osu.Game.Screens.Play
                 return;
 
             GameplayState.HasPassed = true;
+            setLiveTracking(false);
 
             // Setting this early in the process means that even if something were to go wrong in the order of events following, there
             // is no chance that a user could return to the (already completed) Player instance from a child screen.
@@ -1160,6 +1192,12 @@ namespace osu.Game.Screens.Play
             foreach (var mod in GameplayState.Mods.OfType<IApplicableToTrack>())
                 mod.ApplyToTrack(GameplayClockContainer.AdjustmentsFromMods);
 
+            // Autopilot supplies motion outside normal replay playback. It must
+            // never consume history from the player's physical pointer.
+            latencyOwner = GameplayState.Ruleset.ShortName is "osu" or "mania" &&
+                           !GameplayState.Mods.Any(mod => mod.Acronym == "AP");
+            if (latencyOwner && !DrawableRuleset.HasReplayLoaded.Value)
+                latencyProfiles?.Enter(this);
             updateGameplayState();
 
             GameplayClockContainer.FadeInFromZero(750, Easing.OutQuint);
@@ -1296,6 +1334,10 @@ namespace osu.Game.Screens.Play
 
         private void fadeOut()
         {
+            latencyOwner = false;
+            setLiveTracking(false);
+            latencyProfiles?.Leave(this);
+
             if (!skipExitTransition)
                 this.FadeOut(250);
 

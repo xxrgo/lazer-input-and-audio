@@ -769,6 +769,8 @@ namespace osu.Game.Rulesets.Objects.Drawables
             return Judged;
         }
 
+        protected double AutomaticExpiryDelay => (Clock as FrameStabilityContainer)?.AutomaticExpiryDelay ?? 0;
+
         /// <summary>
         /// Checks if a scoring result has occurred for this <see cref="DrawableHitObject"/>.
         /// </summary>

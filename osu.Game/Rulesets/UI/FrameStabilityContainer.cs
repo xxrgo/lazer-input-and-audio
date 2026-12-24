@@ -9,6 +9,7 @@ using osu.Framework.Bindables;
 using osu.Framework.Development;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
+using osu.Framework.Latency;
 using osu.Framework.Logging;
 using osu.Framework.Timing;
 using osu.Game.Input.Handlers;
@@ -25,6 +26,11 @@ namespace osu.Game.Rulesets.UI
     public sealed partial class FrameStabilityContainer : Container, IHasReplayHandler, IFrameStableClock
     {
         public ReplayInputHandler? ReplayInputHandler { get; set; }
+
+        internal GameplayTimeline? LiveTimeline { get; set; }
+
+        // Only hold automatic expiry. A queued press uses the unmodified hit windows.
+        public double AutomaticExpiryDelay => LiveTimeline?.Has(LatencyMode.ExpiryGuard) == true && !hasReplayAttached ? 4 * Math.Abs(Rate) : 0;
 
         private int invalidBassTimeLogCount;
 
@@ -107,6 +113,12 @@ namespace osu.Game.Rulesets.UI
         public override bool UpdateSubTree()
         {
             stopwatch.Restart();
+
+            if (!hasReplayAttached && LiveTimeline is { IsLive: true } play)
+            {
+                long at = referenceClock is GameplayClockContainer { SampleTicks: > 0 } source ? source.SampleTicks : Stopwatch.GetTimestamp();
+                play.Clock.Anchor(at, referenceClock.CurrentTime, IsPaused.Value || !referenceClock.IsRunning ? 0 : referenceClock.Rate);
+            }
 
             do
             {
@@ -284,7 +296,20 @@ namespace osu.Game.Rulesets.UI
 
         public bool IsRewinding { get; private set; }
 
-        public double CurrentTime => framedClock.CurrentTime;
+        public double CurrentTime
+        {
+            get
+            {
+                // Time.Current is also used by hit testing, notelock, replay recording,
+                // mania hold releases and JudgementResult.RawTime during synchronous input.
+                var play = LiveTimeline;
+                if (play != null && !hasReplayAttached && !IsRewinding && play.Has(LatencyMode.EventTime) &&
+                    play.Clock.Ready && play.EventTicks is > 0 and var ticks)
+                    return play.Clock.At(ticks);
+
+                return framedClock.CurrentTime;
+            }
+        }
 
         public double Rate => framedClock.Rate;
 

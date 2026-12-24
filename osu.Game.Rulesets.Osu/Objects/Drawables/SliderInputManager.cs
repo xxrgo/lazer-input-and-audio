@@ -9,9 +9,11 @@ using osu.Framework.Allocation;
 using osu.Framework.Graphics;
 using osu.Framework.Input;
 using osu.Framework.Input.Events;
+using osu.Framework.Latency;
 using osu.Game.Rulesets.Objects;
 using osu.Game.Rulesets.Objects.Drawables;
 using osu.Game.Rulesets.Objects.Types;
+using osu.Game.Rulesets.UI;
 using osu.Game.Screens.Play;
 using osuTK;
 
@@ -66,6 +68,8 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
         protected override bool OnMouseMove(MouseMoveEvent e)
         {
             screenSpaceMousePosition = e.ScreenSpaceMousePosition;
+            if (LatencyLab.Current is { EventTicks: > 0 } play && play.Has(LatencyMode.ContinuousInput) && slider.IsLoaded)
+                updateTracking(IsMouseInFollowArea(Tracking));
             return base.OnMouseMove(e);
         }
 
@@ -171,9 +175,23 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
             if (!slider.HeadCircle.Judged)
                 return;
 
-            if (Tracking)
+            double delay = (Clock as FrameStabilityContainer)?.AutomaticExpiryDelay ?? 0;
+            bool following = Tracking;
+            if (LatencyLab.Current?.Has(LatencyMode.ContinuousInput | LatencyMode.EventTime) == true && timeOffset >= 0)
+            {
+                // Do not credit re-entry after the tick or penalise a departure
+                // after it. The history is newest first and starts at -infinity.
+                foreach (var sample in slider.Result.TrackingHistory)
+                {
+                    if (sample.time > nestedObject.HitObject.StartTime) continue;
+                    following = sample.tracking;
+                    break;
+                }
+            }
+
+            if (following)
                 nestedObject.HitForcefully();
-            else if (timeOffset >= 0)
+            else if (timeOffset >= delay)
                 nestedObject.MissForcefully();
         }
 
