@@ -16,7 +16,7 @@ namespace osu.Framework.Tests.Latency
         [Test]
         public void QueueWarmupRejectsOutlierAndAccountsForFirstFrame()
         {
-            var clock = new OutputTimeline(48000, 2, 7680);
+            var clock = new OutputTimeline(48000, 2);
             for (int i = 0; i < 128; i++)
                 clock.Submit(at(1000 + i * 10), 480 * 8, i < 64 || i == 91 ? 480 * 8 * 4 : 480 * 8);
 
@@ -33,7 +33,7 @@ namespace osu.Framework.Tests.Latency
         [Test]
         public void CallbackJitterDoesNotMoveTheFrameLine()
         {
-            var clock = new OutputTimeline(48000, 2, 7680);
+            var clock = new OutputTimeline(48000, 2);
             for (int i = 0; i < 160; i++)
                 clock.Submit(at(1000 + i * 10 + (i == 159 ? 3 : 0)), 3840, 3840);
 
@@ -46,7 +46,7 @@ namespace osu.Framework.Tests.Latency
         [Test]
         public void DetectionPinningAndSteeringAreIndependent()
         {
-            var device = new OutputTimeline(48000, 2, 7680);
+            var device = new OutputTimeline(48000, 2);
             for (int n = 0; n < 8; n++) device.Submit(at(50 + n * 5), 240 * 8, 720 * 8);
             Assert.That(device.DetectedPeriodMs, Is.EqualTo(5));
             Assert.That(device.QueueEstimate(LatencyMode.Stock), Is.Null);
@@ -84,7 +84,7 @@ namespace osu.Framework.Tests.Latency
         [Test]
         public void TrackStampCannotCrossIntoANewerBlock()
         {
-            var device = new OutputTimeline(48000, 2, 7680);
+            var device = new OutputTimeline(48000, 2);
             int previous = device.MixGeneration;
             device.BeginMix();
             int during = device.MixGeneration;
@@ -110,7 +110,7 @@ namespace osu.Framework.Tests.Latency
         [Test]
         public void InvalidPaddingNeverOverridesWindowsOffsets()
         {
-            var clock = new OutputTimeline(48000, 2, 7680);
+            var clock = new OutputTimeline(48000, 2);
             for (int i = 0; i < 200; i++)
                 clock.Submit(at(500 + i * 10), 3840, -1);
 
@@ -120,7 +120,7 @@ namespace osu.Framework.Tests.Latency
         [Test]
         public void RequestFallbackOnlyForRepeatedGaps()
         {
-            var device = new OutputTimeline(48000, 2, 7680);
+            var device = new OutputTimeline(48000, 2);
             device.Submit(at(10), 3840, 3840);
             device.Submit(at(120), 3840, 3840);
             Assert.That(device.RecoveryRequested, Is.False);

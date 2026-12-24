@@ -24,6 +24,10 @@ namespace osu.Framework.Latency
     /// </summary>
     public sealed class OutputTimeline
     {
+        private const LatencyMode measuredOutput = LatencyMode.DeviceDelay | LatencyMode.DetectPeriod | LatencyMode.FrameTimeline |
+                                                   LatencyMode.ConfirmJumps | LatencyMode.AudioBuffer | LatencyMode.RatePreparation | LatencyMode.ScheduledSamples;
+
+        public static bool Measuring => (LatencyLab.Mode & measuredOutput) != 0 || TimingStatistics.Enabled;
         public static OutputTimeline? Device => Volatile.Read(ref device);
         private static OutputTimeline? device;
         internal static void SetDevice(OutputTimeline? value) => Volatile.Write(ref device, value);
@@ -43,17 +47,14 @@ namespace osu.Framework.Latency
         private int version;
         private int mixGeneration;
         private readonly OutputBlock[] published = new OutputBlock[2];
-        private int shortReads;
-        private int stalls;
         private long lastFault;
         private int consecutiveFaults;
         private volatile bool recover;
-        private int minFrames = int.MaxValue;
         private int currentPeriod;
         private int candidatePeriod;
         private int matchingBlocks;
-        public int WarmupRemaining => Math.Max(0, 64 - Volatile.Read(ref warmup));
-        public int ValidReadings => Volatile.Read(ref readings);
+        internal int WarmupRemaining => Math.Max(0, 64 - Volatile.Read(ref warmup));
+        internal int ValidReadings => Volatile.Read(ref readings);
         public double? DetectedPeriodMs => Volatile.Read(ref currentPeriod) is > 0 and var n ? 1000.0 * n / Frequency : null;
 
         public double? QueueEstimate(LatencyMode mode)
@@ -75,14 +76,7 @@ namespace osu.Framework.Latency
         }
 
         public readonly int Frequency;
-        public readonly int Channels;
-        public readonly int BufferBytes;
-        public bool SafePeriod { get; internal init; }
-        public bool PreparedMusic { get; internal set; }
-        public int ShortReads => Volatile.Read(ref shortReads);
-        public int Gaps => Volatile.Read(ref stalls);
-        public int PeriodFrames => Volatile.Read(ref minFrames) is int.MaxValue ? 0 : minFrames;
-        public bool RecoveryRequested => recover;
+        internal bool RecoveryRequested => recover;
 
         // A track position belongs to a particular output block. A concurrent
         // callback invalidates this pairing, but must never block either reader.
@@ -96,11 +90,9 @@ namespace osu.Framework.Latency
             return (before & 1) == 0 && before == MixGeneration && block.StartTicks > 0;
         }
 
-        internal OutputTimeline(int frequency, int channels, int bufferBytes)
+        internal OutputTimeline(int frequency, int channels)
         {
             Frequency = frequency;
-            Channels = channels;
-            BufferBytes = bufferBytes;
             bytesPerFrame = channels * sizeof(float);
             ticksPerFrame = Stopwatch.Frequency / (double)frequency;
         }
@@ -138,22 +130,15 @@ namespace osu.Framework.Latency
             if (++matchingBlocks == 8 && currentPeriod != count)
             {
                 if (currentPeriod > 0)
-                {
                     warmup = readings = 0;
-                    minFrames = count;
-                }
                 Volatile.Write(ref currentPeriod, count);
             }
-
-            if (count < minFrames)
-                Volatile.Write(ref minFrames, count);
 
             double ms = count * 1000.0 / Frequency;
             long gap = at - last;
             if (last != 0 && gap > Math.Max(0.04 * Stopwatch.Frequency, 4 * count * ticksPerFrame))
             {
-                stalls++;
-                signalFault(at);
+                NoteFault(at);
                 frames = 0;
                 originCount = oldest = warmup = readings = driftRun = 0;
             }
@@ -212,13 +197,7 @@ namespace osu.Framework.Latency
             Volatile.Write(ref version, nextVersion);
         }
 
-        internal void NoteShortRead(long at)
-        {
-            shortReads++;
-            signalFault(at);
-        }
-
-        private void signalFault(long at)
+        internal void NoteFault(long at)
         {
             if (at - lastFault > Stopwatch.Frequency * 2) consecutiveFaults = 0;
             if (++consecutiveFaults >= 3) recover = true;

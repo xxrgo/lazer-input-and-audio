@@ -53,8 +53,6 @@ namespace osu.Framework.Threading
         private static readonly GlobalStatistic<double> cpu_usage = GlobalStatistics.Get<double>("Audio", "Bass CPU%");
 
         private long frameCount;
-        private const LatencyMode measuredOutput = LatencyMode.DeviceDelay | LatencyMode.DetectPeriod | LatencyMode.FrameTimeline |
-                                                   LatencyMode.ConfirmJumps | LatencyMode.AudioBuffer | LatencyMode.RatePreparation | LatencyMode.ScheduledSamples;
         private const LatencyMode outputOptions = LatencyMode.AudioBuffer | LatencyMode.RatePreparation;
         private LatencyMode lastOutputOptions = LatencyLab.Mode & outputOptions;
 
@@ -265,7 +263,7 @@ namespace osu.Framework.Threading
                     return 0;
 
                 var output = OutputTimeline.Device;
-                if (output == null || ((LatencyLab.Mode & measuredOutput) == 0 && !TimingStatistics.Enabled))
+                if (output == null || !OutputTimeline.Measuring)
                     return Bass.ChannelGetData(globalMixerHandle.Value!.Value, buffer, length);
 
                 long at = Stopwatch.GetTimestamp();
@@ -276,7 +274,7 @@ namespace osu.Framework.Threading
                 {
                     int mixed = Bass.ChannelGetData(globalMixerHandle.Value!.Value, buffer, length);
                     output.Submit(at, length, queued);
-                    if (mixed != length) output.NoteShortRead(at);
+                    if (mixed != length) output.NoteFault(at);
                     return Math.Max(0, mixed);
                 }
                 finally
@@ -331,7 +329,7 @@ namespace osu.Framework.Threading
 
             BassWasapi.GetInfo(out var wasapiInfo);
             globalMixerHandle.Value = BassMix.CreateMixerStream(wasapiInfo.Frequency, wasapiInfo.Channels, BassFlags.MixerNonStop | BassFlags.Decode | BassFlags.Float);
-            OutputTimeline.SetDevice(new OutputTimeline(wasapiInfo.Frequency, wasapiInfo.Channels, wasapiInfo.BufferLength) { SafePeriod = safePeriod });
+            OutputTimeline.SetDevice(new OutputTimeline(wasapiInfo.Frequency, wasapiInfo.Channels));
 
             if (globalMixerHandle.Value == 0 || !BassWasapi.Start())
             {

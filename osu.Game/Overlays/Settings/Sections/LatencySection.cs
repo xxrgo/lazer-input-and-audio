@@ -117,7 +117,7 @@ namespace osu.Game.Overlays.Settings.Sections
             string period = device.DetectedPeriodMs is double ms ? $"{ms:0.##} ms" : "measuring";
             var block = device.Snapshot;
             string queue = block.Ready ? $"{block.PaddingMs:0.##} ms" : "measuring";
-            audio.Text = device.PeriodFrames == 0
+            audio.Text = !OutputTimeline.Measuring || block.StartTicks == 0
                 ? $"WASAPI · {device.Frequency:N0} Hz"
                 : $"WASAPI · Buffer {period} · Queue {queue}";
         }

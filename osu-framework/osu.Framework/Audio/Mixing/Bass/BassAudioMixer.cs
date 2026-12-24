@@ -315,8 +315,6 @@ namespace osu.Framework.Audio.Mixing.Bass
                     // A device reset or unsupported stream must not leave music silent.
                     preparedMusic.Dispose();
                     preparedMusic = null;
-                    if (OutputTimeline.Device is { } timing)
-                        timing.PreparedMusic = false;
                     if (manager?.GlobalMixerHandle.Value is int output)
                         BassMix.MixerAddChannel(output, Handle, BassFlags.MixerChanBuffer | BassFlags.MixerChanNoRampin);
                 }
@@ -356,11 +354,8 @@ namespace osu.Framework.Audio.Mixing.Bass
             if (manager?.GlobalMixerHandle.Value is int output)
             {
                 if (prepare)
-                {
                     preparedMusic = PreparedMusic.Create(Handle, output, frequency);
-                    if (OutputTimeline.Device is { } timing)
-                        timing.PreparedMusic = preparedMusic != null;
-                }
+
                 if (preparedMusic == null)
                     BassMix.MixerAddChannel(output, Handle, BassFlags.MixerChanBuffer | BassFlags.MixerChanNoRampin);
             }
