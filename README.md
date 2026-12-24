@@ -6,7 +6,15 @@ An unofficial Windows x64 fork of [lazer 2026.1223.1](https://github.com/ppy/osu
 
 Close lazer, extract the ZIP into a new folder and run `Prepare.cmd` once. It copies the required libraries from your installed game. Run `InputAudio.exe` and open **Settings → Input and audio**.
 
-Choose **Input + song clock** for the main changes, or try any of the 20 switches on its own. **A** uses stock timing. **B** restores the changes you picked.
+Choose **Input + song clock** for the same 11 changes as Playtest 2, or build your own mix from 25 switches. **A** uses stock timing. **B** restores the changes you picked.
+
+### New in Playtest 3
+
+- **Judge hits on a separate thread** processes supported osu! and osu!mania taps even during slow updates.
+- **Prioritise gameplay threads on Windows** asks Windows to prioritise the separate input and judgement threads during play.
+- **Preload hitsounds** prepares samples as notes appear.
+- **Time automatic hitsounds precisely** schedules predictable Autoplay and Cinema sounds within each audio block.
+- **Try exclusive audio on Windows** compares shared and exclusive WASAPI output with legacy audio off. This switch stays out of presets because even the comparison can silence other apps.
 
 ### Building from source
 

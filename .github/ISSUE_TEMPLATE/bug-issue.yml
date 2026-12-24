@@ -12,7 +12,7 @@ body:
     id: build
     attributes:
       label: Which playtest and settings were you using?
-      placeholder: Playtest 2, Input + song clock
+      placeholder: Playtest 3, Judge hits on a separate thread
   - type: textarea
     id: details
     attributes:
