@@ -4,6 +4,6 @@ Close lazer 2026.1223.1 and extract the Windows x64 ZIP into a new folder. Run P
 
 Run InputAudio.exe. It uses your usual maps, skins and settings. Changes to shared settings carry over to your regular client.
 
-Open Settings → Input and audio. A starts with the usual timing. Select B for the input and song clock changes. You can change every switch in either column between plays.
+Open Settings → Input and audio. Choose “Input + song clock” or turn on a single change. Use A for stock and B to bring back your choices between plays.
 
-To try one change, copy A to B and flip just that switch in B. Try “Draw the latest cursor position” for cursor lag or “Match taps to cursor position” for missed flicks.
+For cursor lag, try “Draw the latest cursor position”. For missed flicks, try “Match taps to cursor position”.
