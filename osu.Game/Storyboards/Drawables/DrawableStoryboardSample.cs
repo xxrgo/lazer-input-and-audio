@@ -1,10 +1,12 @@
 ﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
+using osu.Framework.Latency;
 using osu.Game.Rulesets.Mods;
 using osu.Game.Skinning;
 
@@ -18,6 +20,9 @@ namespace osu.Game.Storyboards.Drawables
         private const double allowable_late_start = 100;
 
         private readonly StoryboardSampleInfo sampleInfo;
+        private bool scheduled;
+        private double scheduledRate;
+        private double prepareAt => sampleInfo.StartTime - (LatencyLab.Has(LatencyMode.ScheduledSamples) ? 250 : 0);
 
         public override bool RemoveWhenNotAlive => false;
 
@@ -25,7 +30,7 @@ namespace osu.Game.Storyboards.Drawables
             : base(sampleInfo)
         {
             this.sampleInfo = sampleInfo;
-            LifetimeStart = sampleInfo.StartTime;
+            LifetimeStart = prepareAt;
         }
 
         [Resolved]
@@ -67,11 +72,31 @@ namespace osu.Game.Storyboards.Drawables
             // Check if we've yet to pass the sample start time.
             if (Time.Current < sampleInfo.StartTime)
             {
+                if (SampleTiming.CanSchedule && Clock.IsRunning && Clock.Rate > 0 && Time.Elapsed >= 0 &&
+                    OutputTimeline.Device?.Snapshot is { Ready: true } block)
+                {
+                    double remaining = (sampleInfo.StartTime - Time.Current) / Clock.Rate;
+                    double lead = Math.Clamp(block.PaddingMs + block.BlockMs * 2 + 4, 8, 80);
+                    if (remaining <= lead)
+                    {
+                        if (scheduled && RequestedPlaying && scheduledRate == Clock.Rate)
+                            return;
+
+                        if (RequestedPlaying)
+                            Stop();
+                        scheduledRate = Clock.Rate;
+                        SampleTiming.Schedule(remaining, Play);
+                        scheduled = true;
+                        return;
+                    }
+                }
+
+                scheduled = false;
                 Stop();
 
                 // Playback has stopped, but if the user fast-forwards to a point after the start time of the sample then
                 // we must not have a lifetime end in order to continue receiving updates and start the sample below.
-                LifetimeStart = sampleInfo.StartTime;
+                LifetimeStart = prepareAt;
                 LifetimeEnd = double.MaxValue;
 
                 return;

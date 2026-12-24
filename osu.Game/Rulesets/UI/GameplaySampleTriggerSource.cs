@@ -5,6 +5,8 @@ using System.Collections.Generic;
 using System.Linq;
 using osu.Framework.Allocation;
 using osu.Framework.Graphics.Containers;
+using osu.Framework.Development;
+using osu.Framework.Latency;
 using osu.Game.Audio;
 using osu.Game.Rulesets.Objects;
 using osu.Game.Rulesets.Objects.Drawables;
@@ -74,13 +76,21 @@ namespace osu.Game.Rulesets.UI
             PlaySamples(samples);
         }
 
-        protected virtual void PlaySamples(ISampleInfo[] samples) => Schedule(() =>
+        protected virtual void PlaySamples(ISampleInfo[] samples)
+        {
+            if (ThreadSafety.IsUpdateThread && LatencyLab.Current?.Has(LatencyMode.ImmediateSamples) == true)
+                trigger(samples);
+            else
+                Schedule(() => trigger(samples));
+        }
+
+        private void trigger(ISampleInfo[] samples)
         {
             var hitSound = GetNextSample();
             ApplySampleInfo(hitSound, samples);
             hitSound.Play();
             gameplayState?.ApplySamples(samples);
-        });
+        }
 
         protected virtual void ApplySampleInfo(SkinnableSound hitSound, ISampleInfo[] samples)
         {
