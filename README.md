@@ -14,7 +14,7 @@ I’ve spent months researching input and audio timing. I built this fork so pla
 
 The [code](https://github.com/xxrgo/lazer-input-and-audio/compare/a5b90d20b69ea20dbb64e8d363215fe8166bccd7...master) and [benchmark methods and results](https://gist.github.com/xxrgo/f669c250d67b14e2f28860ce3e243bb4) are open to scrutiny. If you spot a flaw in a test, get different results or find that stock feels better, [I’d like to hear about it](https://github.com/xxrgo/lazer-input-and-audio/issues/new/choose).
 
-**Release history** · [Playtest 4](#new-in-playtest-4) · [Playtest 3](#new-in-playtest-3) · [Playtest 2](#new-in-playtest-2) · [Timing benchmarks and test methods](https://gist.github.com/xxrgo/3bca596f8c1d41b2babc39c1041f58af)
+**Release history** · [Playtest 4](#new-in-playtest-4) · [Playtest 3](#new-in-playtest-3) · [Playtest 2](#new-in-playtest-2) · [Timing benchmarks and test methods](https://gist.github.com/xxrgo/f669c250d67b14e2f28860ce3e243bb4)
 
 ### New in Playtest 4
 

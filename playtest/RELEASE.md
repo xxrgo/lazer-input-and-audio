@@ -28,6 +28,6 @@ ASIO can silence other apps and takes priority over exclusive WASAPI. Turn ASIO 
 
 ASIO and uncapped gameplay are off by default and excluded from presets. In **Settings → Input and audio**, use **A** for stock timing and **B** to restore your choices between plays.
 
-[Lazer vs Playtest 4 benchmarks](https://gist.github.com/xxrgo/3bca596f8c1d41b2babc39c1041f58af) · [Feedback and bugs](https://github.com/xxrgo/lazer-input-and-audio/issues/new/choose)
+[Lazer vs Playtest 4 benchmarks](https://gist.github.com/xxrgo/f669c250d67b14e2f28860ce3e243bb4) · [Feedback and bugs](https://github.com/xxrgo/lazer-input-and-audio/issues/new/choose)
 
 The benchmarks use synthetic taps, silent samples and simulated audio output. Physical input, display and audible latency depend on your setup. ASIO has been tested with simulated drivers and still needs feedback from players using real interfaces.
