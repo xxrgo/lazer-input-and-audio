@@ -8,6 +8,12 @@ For Linux and macOS, check the [release assets](https://github.com/xxrgo/lazer-i
 
 In **Settings → Input and audio**, choose **Input + song clock** for 11 changes on Windows or seven on macOS and Linux. You can also build your own mix. **A** uses stock timing. **B** restores the changes you picked.
 
+### Why this fork exists
+
+I’ve spent months researching input and audio timing. I built this fork so players can try those ideas on their own setups and help figure out which changes actually make lazer feel more responsive in competitive play.
+
+The [code](https://github.com/xxrgo/lazer-input-and-audio/compare/a5b90d20b69ea20dbb64e8d363215fe8166bccd7...master) and [benchmark methods and results](https://gist.github.com/xxrgo/f669c250d67b14e2f28860ce3e243bb4) are open to scrutiny. If you spot a flaw in a test, get different results or find that stock feels better, [I’d like to hear about it](https://github.com/xxrgo/lazer-input-and-audio/issues/new/choose).
+
 **Release history** · [Playtest 4](#new-in-playtest-4) · [Playtest 3](#new-in-playtest-3) · [Playtest 2](#new-in-playtest-2) · [Timing benchmarks and test methods](https://gist.github.com/xxrgo/3bca596f8c1d41b2babc39c1041f58af)
 
 ### New in Playtest 4
