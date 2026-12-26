@@ -35,15 +35,42 @@ namespace osu.Game.Input.Handlers
 
         public override bool Initialize(GameHost host) => true;
 
+        // Interpolation can collect the same frame many times. Never repurpose a state
+        // for a new list, since it can still be the source of the next release.
+        protected struct ReplayActions<T> where T : struct
+        {
+            private ReplayState<T> beforeStart;
+            private ReplayState<T> previous;
+
+            public ReplayState<T> For(List<T> actions)
+            {
+                if (actions == null)
+                    return beforeStart ??= new ReplayState<T> { PressedActions = [] };
+
+                if (previous?.PressedActions != actions)
+                    previous = new ReplayState<T> { PressedActions = actions };
+                return previous;
+            }
+        }
+
         public class ReplayState<T> : IInput
             where T : struct
         {
             public List<T> PressedActions;
+            private ReplayStateChangeEvent<T> unchanged;
 
             public void Apply(InputState state, IInputStateChangeHandler handler)
             {
                 if (!(state is RulesetInputManagerInputState<T> inputState))
                     throw new InvalidOperationException($"{nameof(ReplayState<>)} should only be applied to a {nameof(RulesetInputManagerInputState<>)}");
+
+                if (inputState.LastReplayState == this)
+                {
+                    if (unchanged?.State != state)
+                        unchanged = new ReplayStateChangeEvent<T>(state, this, [], []);
+                    handler.HandleInputStateChange(unchanged);
+                    return;
+                }
 
                 T[] released = Array.Empty<T>();
                 T[] pressed = Array.Empty<T>();

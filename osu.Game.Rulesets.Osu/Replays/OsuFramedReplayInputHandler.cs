@@ -12,6 +12,9 @@ namespace osu.Game.Rulesets.Osu.Replays
 {
     public class OsuFramedReplayInputHandler : FramedReplayInputHandler<OsuReplayFrame>
     {
+        private MousePositionAbsoluteInput? lastPosition;
+        private ReplayActions<OsuAction> actions;
+
         public OsuFramedReplayInputHandler(Replay replay)
             : base(replay)
         {
@@ -23,8 +26,12 @@ namespace osu.Game.Rulesets.Osu.Replays
         {
             var position = Interpolation.ValueAt(CurrentTime, StartFrame.Position, EndFrame.Position, StartFrame.Time, EndFrame.Time);
 
-            inputs.Add(new MousePositionAbsoluteInput { Position = GamefieldToScreenSpace(position) });
-            inputs.Add(new ReplayState<OsuAction> { PressedActions = CurrentFrame?.Actions ?? new List<OsuAction>() });
+            var screenPosition = GamefieldToScreenSpace(position);
+            if (lastPosition == null || lastPosition.Position != screenPosition)
+                lastPosition = new MousePositionAbsoluteInput { Position = screenPosition };
+
+            inputs.Add(lastPosition);
+            inputs.Add(actions.For(CurrentFrame?.Actions));
         }
     }
 }

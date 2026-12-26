@@ -117,10 +117,7 @@ namespace osu.Game.Rulesets.UI
             {
                 // We need to use lifetime entries to find the next object (we can't just use `hitObjectContainer.Objects` due to pooling - it may even be empty).
                 // If required, we can make this lookup more efficient by adding support to get next-future-entry in LifetimeEntryManager.
-                var candidate =
-                    // Use alive entries first as an optimisation.
-                    hitObjectContainer.AliveEntries.Keys.Where(e => !isAlreadyHit(e)).MinBy(e => e.HitObject.StartTime)
-                    ?? hitObjectContainer.Entries.Where(e => !isAlreadyHit(e)).MinBy(e => e.HitObject.StartTime);
+                var candidate = firstUnjudged(hitObjectContainer.AliveEntries.Keys) ?? firstUnjudged(hitObjectContainer.Entries);
 
                 // In the case there are no non-judged objects, the last hit object should be used instead.
                 if (candidate == null)
@@ -147,24 +144,43 @@ namespace osu.Game.Rulesets.UI
             if (isAlreadyHit(mostValidObject))
                 return mostValidObject.HitObject;
 
-            // Else we want the earliest valid nested.
-            // In cases of nested objects, they will always have earlier sample data than their parent object.
-            return getAllNested(mostValidObject.HitObject).OrderBy(h => h.GetEndTime()).SkipWhile(h => h.GetEndTime() <= getReferenceTime()).FirstOrDefault() ?? mostValidObject.HitObject;
+            var parent = mostValidObject.HitObject;
+            if (parent.NestedHitObjects.Count == 0)
+                return parent;
+
+            HitObject? next = null;
+            findNextSample(parent, getReferenceTime(), ref next);
+            return next ?? parent;
         }
 
-        private bool isAlreadyHit(HitObjectLifetimeEntry h) => h.AllJudged;
+        private static bool isAlreadyHit(HitObjectLifetimeEntry h) => h.AllJudged;
         private bool isCloseEnoughToCurrentTime(HitObject h) => getReferenceTime() >= h.StartTime - h.HitWindows.WindowFor(HitResult.Miss) * 2;
 
         private double getReferenceTime() => gameplayClock?.CurrentTime ?? Clock.CurrentTime;
 
-        private IEnumerable<HitObject> getAllNested(HitObject hitObject)
+        private static HitObjectLifetimeEntry? firstUnjudged(IEnumerable<HitObjectLifetimeEntry> entries)
+        {
+            HitObjectLifetimeEntry? first = null;
+            foreach (var entry in entries)
+            {
+                if (!isAlreadyHit(entry) && (first == null || entry.HitObject.StartTime.CompareTo(first.HitObject.StartTime) < 0))
+                    first = entry;
+            }
+
+            return first;
+        }
+
+        private static void findNextSample(HitObject hitObject, double time, ref HitObject? next)
         {
             foreach (var h in hitObject.NestedHitObjects)
             {
-                yield return h;
+                // Keep the first descendant on ties, as in a stable sort by end time.
+                double end = h.GetEndTime();
+                if (end > time && (next == null || end < next.GetEndTime()))
+                    next = h;
 
-                foreach (var n in getAllNested(h))
-                    yield return n;
+                if (h.NestedHitObjects.Count > 0)
+                    findNextSample(h, time, ref next);
             }
         }
 

@@ -21,7 +21,18 @@ namespace osu.Game.Rulesets.UI
     {
         public IEnumerable<DrawableHitObject> Objects => InternalChildren.Cast<DrawableHitObject>().OrderBy(h => h.HitObject.StartTime);
 
-        public IEnumerable<DrawableHitObject> AliveObjects => AliveEntries.Values.OrderBy(h => h.HitObject.StartTime);
+        private DrawableHitObject[] sortedAlive;
+
+        public IEnumerable<DrawableHitObject> AliveObjects
+        {
+            get
+            {
+                // Defer until enumeration. Nested judgements can change membership mid-loop,
+                // so each reader must retain its original, stably sorted snapshot.
+                foreach (var obj in sortedAlive ??= AliveEntries.Values.OrderBy(h => h.HitObject.StartTime).ToArray())
+                    yield return obj;
+            }
+        }
 
         /// <summary>
         /// Invoked when a <see cref="DrawableHitObject"/> is judged.
@@ -88,6 +99,7 @@ namespace osu.Game.Rulesets.UI
 
         protected override void AddDrawable(HitObjectLifetimeEntry entry, DrawableHitObject drawable)
         {
+            sortedAlive = null;
             if (nonPooledDrawableMap.ContainsKey(entry)) return;
 
             addDrawable(drawable);
@@ -96,6 +108,7 @@ namespace osu.Game.Rulesets.UI
 
         protected override void RemoveDrawable(HitObjectLifetimeEntry entry, DrawableHitObject drawable)
         {
+            sortedAlive = null;
             drawable.OnKilled();
             if (nonPooledDrawableMap.ContainsKey(entry)) return;
 
@@ -156,6 +169,7 @@ namespace osu.Game.Rulesets.UI
 
             bindable.BindValueChanged(_ =>
             {
+                sortedAlive = null;
                 if (LoadState >= LoadState.Ready)
                     SortInternal();
             });

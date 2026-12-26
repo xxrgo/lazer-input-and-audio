@@ -11,6 +11,8 @@ namespace osu.Game.Rulesets.Mania.Replays
 {
     internal class ManiaFramedReplayInputHandler : FramedReplayInputHandler<ManiaReplayFrame>
     {
+        private ReplayActions<ManiaAction> actions;
+
         public ManiaFramedReplayInputHandler(Replay replay)
             : base(replay)
         {
@@ -20,7 +22,7 @@ namespace osu.Game.Rulesets.Mania.Replays
 
         protected override void CollectReplayInputs(List<IInput> inputs)
         {
-            inputs.Add(new ReplayState<ManiaAction> { PressedActions = CurrentFrame?.Actions ?? new List<ManiaAction>() });
+            inputs.Add(actions.For(CurrentFrame?.Actions));
         }
     }
 }
