@@ -69,6 +69,8 @@ namespace osu.Framework.Latency
         public LatencyMode Mode { get; }
         public long AppliedMotionTicks { get; private set; }
         public TimingStatistics? Statistics { get; } = TimingStatistics.Enabled ? new TimingStatistics() : null;
+        internal TimingHistory? History { get; }
+        internal TimingHistory.Frames? Frames { get; }
 
         public InputTimeMap Clock { get; } = new InputTimeMap();
 
@@ -96,9 +98,12 @@ namespace osu.Framework.Latency
             }
         }
 
-        internal GameplayTimeline(LatencyMode mode, Vector2 start, Vector2 size)
+        internal GameplayTimeline(LatencyMode mode, Vector2 start, Vector2 size, TimingHistory? history = null)
         {
             Mode = mode;
+            History = history;
+            if (history != null)
+                Frames = new TimingHistory.Frames(history);
             if (size.X > 0 && size.Y > 0)
                 SetBounds(start, Vector2.Zero, size);
         }
@@ -281,7 +286,10 @@ namespace osu.Framework.Latency
 
                 if (input.Change is KeyboardKeyInput or MouseButtonInput)
                     Statistics?.Button(input.Ticks);
-                input.Change.Apply(state, handler);
+                if (History != null && input.Change is KeyboardKeyInput or MouseButtonInput)
+                    measureDispatch(input, state, handler);
+                else
+                    input.Change.Apply(state, handler);
                 if (input.IsMotion)
                 {
                     AppliedMotionTicks = input.Ticks;
@@ -308,6 +316,40 @@ namespace osu.Framework.Latency
                 dispatch = last;
                 dispatchOwner = previous;
             }
+        }
+
+        private void measureDispatch(CapturedInput input, InputState state, IInputStateChangeHandler handler)
+        {
+            var previous = History!.Current;
+            History.Current = new TimingHistory.Button { Captured = input.Ticks, Dispatched = Stopwatch.GetTimestamp() };
+            try
+            {
+                input.Change.Apply(state, handler);
+            }
+            finally
+            {
+                if (!closed)
+                    History.Complete(History.Current);
+                History.Current = previous;
+            }
+        }
+
+        public void RecordHit()
+        {
+            if (History != null && dispatchOwner == this && History.Current.Judged == 0)
+                History.Current.Judged = Stopwatch.GetTimestamp();
+        }
+
+        public void RecordScore()
+        {
+            if (History != null && dispatchOwner == this && History.Current.Scored == 0)
+                History.Current.Scored = Stopwatch.GetTimestamp();
+        }
+
+        internal static void RecordSampleRequest()
+        {
+            if (dispatchOwner?.History is { } history && history.Current.Captured > 0 && history.Current.Sound == 0 && SampleTiming.Target == 0)
+                history.Current.Sound = history.Request(Stopwatch.GetTimestamp());
         }
     }
 }

@@ -468,6 +468,9 @@ namespace osu.Framework.Platform
         {
             if (Root == null) return;
 
+            var frames = Latency.LatencyLab.Current?.Frames;
+            long start = frames == null ? 0 : Stopwatch.GetTimestamp();
+
             if (independentUpdate != Latency.LatencyLab.Has(Latency.LatencyMode.IndependentUpdate))
                 executionMode.TriggerChange();
 
@@ -494,7 +497,11 @@ namespace osu.Framework.Platform
                 updateFrameLimits(force: false);
 
             using (var buffer = drawRoots.GetForWrite())
+            {
                 buffer.Object = Root.GenerateDrawNodeSubtree(frameCount, buffer.Index, false);
+                if (frames != null && frames == Latency.LatencyLab.Current?.Frames)
+                    frames.Update(buffer.Index, start, Stopwatch.GetTimestamp());
+            }
         }
 
         private bool didRenderFrame;
@@ -522,6 +529,9 @@ namespace osu.Framework.Platform
             Renderer.AllowTearing = windowMode.Value == WindowMode.Fullscreen && !isVrr;
 
             TripleBuffer<DrawNode>.Buffer buffer;
+            var frames = Latency.LatencyLab.Current?.Frames;
+            long start = frames == null ? 0 : Stopwatch.GetTimestamp();
+            long ready;
 
             using (drawMonitor.BeginCollecting(PerformanceCollectionType.Sleep))
             {
@@ -541,14 +551,20 @@ namespace osu.Framework.Platform
                         Renderer.WaitUntilNextFrameReady();
                 }
 
+                ready = frames == null ? 0 : Stopwatch.GetTimestamp();
                 didRenderFrame = false;
                 buffer = drawRoots.GetForRead(IsActive.Value ? TripleBuffer<DrawNode>.DEFAULT_READ_TIMEOUT : 0);
             }
 
             if (buffer == null)
+            {
+                if (frames != null && frames == Latency.LatencyLab.Current?.Frames && IsActive.Value)
+                    frames.NoBuffer(start, ready, Stopwatch.GetTimestamp());
                 return;
+            }
 
             Debug.Assert(buffer.Object != null);
+            long acquired = frames == null ? 0 : Stopwatch.GetTimestamp();
 
             try
             {
@@ -584,10 +600,15 @@ namespace osu.Framework.Platform
 
                 Renderer.FinishFrame();
 
-                Latency.LatencyLab.Current?.Statistics?.SubmitFrame(Stopwatch.GetTimestamp());
+                var play = Latency.LatencyLab.Current;
+                long submit = frames == null && play?.Statistics == null ? 0 : Stopwatch.GetTimestamp();
+                play?.Statistics?.SubmitFrame(submit);
 
                 using (drawMonitor.BeginCollecting(PerformanceCollectionType.SwapBuffer))
                     Swap();
+
+                if (frames != null && frames == Latency.LatencyLab.Current?.Frames)
+                    frames.Submit(buffer.Index, start, ready, acquired, submit, Stopwatch.GetTimestamp());
 
                 Window.OnDraw();
                 didRenderFrame = true;

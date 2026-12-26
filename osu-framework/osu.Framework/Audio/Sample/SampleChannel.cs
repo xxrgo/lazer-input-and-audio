@@ -4,6 +4,7 @@
 using System;
 using System.Threading.Tasks;
 using osu.Framework.Audio.Mixing;
+using osu.Framework.Latency;
 using osu.Framework.Statistics;
 using osu.Framework.Audio.Track;
 
@@ -25,6 +26,7 @@ namespace osu.Framework.Audio.Sample
             ObjectDisposedException.ThrowIf(IsDisposed, this);
 
             Played = true;
+            GameplayTimeline.RecordSampleRequest();
             OnPlay?.Invoke(this);
         }
 

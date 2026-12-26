@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using osu.Framework.Input.Bindings;
 using osu.Framework.Input.StateChanges;
@@ -52,6 +53,8 @@ namespace osu.Framework.Latency
 
             // Only the update thread consumes the detached results.
             private Batch? current;
+            private long readyAt;
+            private long currentAt;
             private int index;
 
             public long DispatchVersion { get; private set; }
@@ -171,6 +174,7 @@ namespace osu.Framework.Latency
                     awaitingFrame = true;
                 }
                 current = ready;
+                currentAt = readyAt;
                 index = 0;
                 latestButton = 0;
                 ready = null;
@@ -185,7 +189,12 @@ namespace osu.Framework.Latency
             public void Consume()
             {
                 if (Current != null)
+                {
+                    // Only time the decision that actually survived binding and target validation.
+                    if (play.History is { } history && history.Current.Judged == 0)
+                        history.Current.Judged = currentAt;
                     index++;
+                }
             }
 
             void IJudge.Finish(long sequence)
@@ -247,10 +256,13 @@ namespace osu.Framework.Latency
                         packets.Sort(static (a, b) => compareTime(a.Ticks, a.Motion, a.Sequence, b.Ticks, b.Motion, b.Sequence));
                         buttons.Clear();
                         Batch? batch = null;
+                        long evaluated = 0;
                         if (collect(packets, buttons, seed, min, max))
                         {
                             batch = new Batch(buttons.ToArray(), new T?[buttons.Count]);
                             evaluate(batch.Buttons, batch.Results);
+                            if (play.History != null)
+                                evaluated = Stopwatch.GetTimestamp();
                             if (soundFor != null)
                                 playHitsounds(batch, version);
                         }
@@ -263,6 +275,7 @@ namespace osu.Framework.Latency
                             // earlier press may already be audible. Dispatch still
                             // adopts that exact voice or cancels it in Finish().
                             ready = batch;
+                            readyAt = evaluated;
                             if (play.Has(LatencyMode.WakeOnInput))
                                 InputReady.Set();
                         }

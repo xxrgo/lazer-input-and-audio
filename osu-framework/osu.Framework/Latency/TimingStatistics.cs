@@ -27,24 +27,24 @@ namespace osu.Framework.Latency
         {
         }
 
-        internal void Button(long ticks) => buttons.Add(elapsed(ticks, Stopwatch.GetTimestamp()));
-        internal void FirstMix(long ticks) => mix.Add(elapsed(ticks, Stopwatch.GetTimestamp()));
+        internal void Button(long ticks) => buttons.Add(Elapsed(ticks, Stopwatch.GetTimestamp()));
+        internal void FirstMix(long ticks, long now) => mix.Add(Elapsed(ticks, now));
         public void ClockDifference(double milliseconds) => drift.Add(milliseconds);
         public void DrawCursor(long ticks) => drawnSample = ticks;
 
         internal void SubmitFrame(long now)
         {
             if (previousFrame > 0)
-                intervals.Add(elapsed(previousFrame, now));
+                intervals.Add(Elapsed(previousFrame, now));
             previousFrame = now;
             if (drawnSample > previousSample)
             {
-                cursor.Add(elapsed(drawnSample, now));
+                cursor.Add(Elapsed(drawnSample, now));
                 previousSample = drawnSample;
             }
         }
 
-        private static double elapsed(long start, long end) => (end - start) * (1000d / Stopwatch.Frequency);
+        internal static double Elapsed(long start, long end) => (end - start) * (1000d / Stopwatch.Frequency);
 
         internal sealed class Distribution
         {

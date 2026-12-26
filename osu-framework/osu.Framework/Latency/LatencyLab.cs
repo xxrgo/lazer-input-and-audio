@@ -45,9 +45,9 @@ namespace osu.Framework.Latency
         private static GameplayTimeline? current;
         public static GameplayTimeline? Current => Volatile.Read(ref current);
 
-        public static GameplayTimeline BeginPlay()
+        public static GameplayTimeline BeginPlay(TimingHistory? history = null)
         {
-            var play = new GameplayTimeline(Mode, default, default);
+            var play = new GameplayTimeline(Mode, default, default, history);
             Interlocked.Exchange(ref current, play)?.Close();
             return play;
         }

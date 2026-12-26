@@ -214,14 +214,14 @@ namespace osu.Game.Tests.NonVisual
                 play.Apply(packet, input.CurrentState, input);
         }
 
-        private void connectHost(LatencyMode options = LatencyMode.Stock)
+        private void connectHost(LatencyMode options = LatencyMode.Stock, TimingHistory? history = null)
         {
             AddStep("connect host to isolated play", () =>
             {
                 detach();
                 restoreMode = LatencyLab.Mode;
                 Assert.That(LatencyLab.Select(LatencyMode.IndependentJudgement | options), Is.True);
-                var play = clock.LiveTimeline = LatencyLab.BeginPlay();
+                var play = clock.LiveTimeline = LatencyLab.BeginPlay(history);
                 // The headless host has no physical window to supply cursor bounds.
                 play.SetBounds(Vector2.Zero, Vector2.Zero, new Vector2(10000));
                 clock.Judgement = new LiveJudgement.Session(drawable, play);

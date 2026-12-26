@@ -47,9 +47,14 @@ namespace osu.Game.Tests.NonVisual
                     HitObjects = [new HitCircle { StartTime = 1000, Position = position, Samples = samples }]
                 });
 
-            connectHost((direct ? LatencyMode.DirectHitsounds : LatencyMode.Stock) | (scroll ? LatencyMode.WakeOnInput : LatencyMode.Stock));
+            var history = new TimingHistory();
+            connectHost((direct ? LatencyMode.DirectHitsounds : LatencyMode.Stock) | (scroll ? LatencyMode.WakeOnInput : LatencyMode.Stock), history);
             AddStep("wait for a worker hit with Update stopped", () =>
             {
+                drawable.NewResult += r =>
+                {
+                    if (r.IsHit) clock.LiveTimeline?.RecordScore();
+                };
                 int early = direct && FrameworkEnvironment.StartupExecutionMode != ExecutionMode.SingleThread ? 2 : 0;
                 var play = clock.LiveTimeline!;
                 play.Clock.Reset();
@@ -84,6 +89,17 @@ namespace osu.Game.Tests.NonVisual
                 Assert.That(playedSamples, Is.EquivalentTo(samples.Select(s => s.Name)));
                 Assert.That(processor.JudgedHits, Is.EqualTo(1));
                 Assert.That(results.Single().Type, Is.EqualTo(mania ? HitResult.Perfect : HitResult.Great));
+                var hit = history.SlowestHit;
+                Assert.That(hit.Captured, Is.EqualTo(tick(1)));
+                Assert.That(hit.Judged, Is.InRange(hit.Captured, hit.Scored));
+                Assert.That(hit.Dispatched, Is.InRange(hit.Captured, hit.Scored));
+                Assert.That(hit.Mixed, Is.Zero, "Virtual samples have no mixer callback.");
+                if (!scroll)
+                    Assert.That(hit.Judged, Is.LessThanOrEqualTo(hit.Dispatched));
+                if (direct && FrameworkEnvironment.StartupExecutionMode != ExecutionMode.SingleThread)
+                    Assert.That(hit.Requested, Is.InRange(hit.Captured, hit.Dispatched));
+                else
+                    Assert.That(hit.Requested, Is.InRange(hit.Dispatched, hit.Scored));
                 manual.CurrentTime = 1100;
             });
             verifyReplay();

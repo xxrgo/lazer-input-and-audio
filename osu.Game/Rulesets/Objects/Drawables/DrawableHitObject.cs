@@ -748,6 +748,9 @@ namespace osu.Game.Rulesets.Objects.Drawables
             Result.RawTime = Time.Current;
             Result.GameplayRate = (Clock as IGameplayClock)?.GetTrueGameplayRate() ?? Clock.Rate;
 
+            if (Result.IsHit && Clock is FrameStabilityContainer { LiveTimeline: { } timeline })
+                timeline.RecordHit();
+
             if (Result.HasResult)
                 UpdateState(Result.IsHit ? ArmedState.Hit : ArmedState.Miss);
 

@@ -1,5 +1,6 @@
 // Licensed under the MIT Licence. See LICENCE at the repository root.
 
+using System.Diagnostics;
 using System.Threading;
 using osu.Framework.Audio.Sample;
 using osu.Framework.Development;
@@ -21,8 +22,10 @@ namespace osu.Framework.Latency
         private readonly SampleChannel[] channels;
         private int state;
         private GameplayTimeline? owner;
+        internal GameplayTimeline? Owner => owner;
         internal long Sequence { get; private set; }
         internal long Ticks { get; private set; }
+        internal long SoundId { get; private set; }
 
         // In single-thread mode Update is also the mixer. Do not allocate a
         // native channel for a potential hit which may never be played.
@@ -47,6 +50,9 @@ namespace osu.Framework.Latency
 
         internal void Start()
         {
+            // Publish the measurement with the state transition. A cancelled ticket is never adopted.
+            if (owner?.History is { } history && SoundId == 0)
+                SoundId = history.Request(Stopwatch.GetTimestamp());
             if (owner?.IsLive != true || Interlocked.CompareExchange(ref state, started, available) != available)
                 return;
 
@@ -69,7 +75,11 @@ namespace osu.Framework.Latency
                 // normal playback. A late worker cannot also start the sample.
                 if (Interlocked.CompareExchange(ref state, cancelled, available) == available)
                     return false;
-                return Interlocked.CompareExchange(ref state, consumed, started) == started;
+                if (Interlocked.CompareExchange(ref state, consumed, started) != started)
+                    return false;
+                if (owner.History is { } history && history.Current.Sound == 0)
+                    history.Current.Sound = SoundId;
+                return true;
             }
 
             Cancel();

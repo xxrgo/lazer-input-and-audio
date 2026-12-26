@@ -147,8 +147,10 @@ namespace osu.Framework.Audio.Sample
             base.Play();
 
             long target = SampleTiming.Target;
-            var play = LatencyLab.Current;
-            long ticks = play?.Statistics == null ? 0 : direct?.Ticks ?? play.EventTicks;
+            var play = direct?.Owner ?? LatencyLab.Current;
+            SyncProcedure? measure = target == 0 && play != null && (play.Statistics != null || play.History != null)
+                ? trackMix(play, direct)
+                : null;
             EnqueueAction(() =>
             {
                 if (direct?.Cancelled == true)
@@ -176,10 +178,9 @@ namespace osu.Framework.Audio.Sample
                     }
                 }
 
-                if (ticks > 0 && target == 0 && hasChannel && firstMix == null)
+                if (measure != null && hasChannel && firstMix == null)
                 {
-                    var statistics = play!.Statistics!;
-                    firstMix = new SyncCallback((_, _, _, _) => statistics.FirstMix(ticks));
+                    firstMix = new SyncCallback(measure);
                     Bass.ChannelSetSync(channel, SyncFlags.Position | SyncFlags.Mixtime | SyncFlags.Onetime, 0, firstMix.Callback, firstMix.Handle);
                 }
 
@@ -191,6 +192,24 @@ namespace osu.Framework.Audio.Sample
 
             if (direct == null && LatencyLab.Has(LatencyMode.ImmediateSamples) && (LatencyLab.Current != null || target != 0))
                 SampleTiming.Wake.Set();
+        }
+
+        private static SyncProcedure? trackMix(GameplayTimeline play, DirectHitsound? direct)
+        {
+            long ticks = direct?.Ticks ?? play.EventTicks;
+            if (ticks <= 0) return null;
+
+            var statistics = play.Statistics;
+            var history = play.History;
+            long id = direct?.SoundId ?? history?.Current.Sound ?? 0;
+
+            if (statistics == null && id == 0) return null;
+            return (_, _, _, _) =>
+            {
+                long now = Stopwatch.GetTimestamp();
+                statistics?.FirstMix(ticks, now);
+                history?.Mixed(id, now);
+            };
         }
 
         public override void Stop()

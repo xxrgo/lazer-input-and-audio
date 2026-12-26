@@ -118,7 +118,8 @@ namespace osu.Framework.Tests.Latency
 
         [TestCase(false)]
         [TestCase(true)]
-        public void DirectVoiceReachesTheSilentMixerBeforeDispatch(bool reject)
+        [TestCase(false, true)]
+        public void DirectVoiceReachesTheSilentMixerBeforeDispatch(bool reject, bool detached = false)
         {
             using var audio = new BassTestComponents();
             var sample = createSilentSample(audio);
@@ -130,7 +131,9 @@ namespace osu.Framework.Tests.Latency
             var sound = new DirectHitsound([channel]);
             var mode = LatencyMode.IndependentJudgement | LatencyMode.DirectHitsounds | LatencyMode.PreloadSamples;
             LatencyLab.Configure(mode);
-            var play = LatencyLab.BeginPlay();
+            var history = new TimingHistory();
+            // The current timeline can change while a reserved voice is still starting.
+            var play = detached ? new GameplayTimeline(mode, default, default, history) : LatencyLab.BeginPlay(history);
             try
             {
                 play.SetBounds(Vector2.Zero, Vector2.Zero, new Vector2(500));
@@ -143,7 +146,7 @@ namespace osu.Framework.Tests.Latency
                 Assert.That(SpinWait.SpinUntil(() => worker.Ready, 5000), Is.True);
                 Assert.That(SampleTiming.Wake.WaitOne(0), Is.True);
                 Assert.That(sound.Ticks, Is.EqualTo(at));
-                var handler = new Commit(worker, reject);
+                var handler = new Commit(play, worker, reject);
                 if (!reject)
                 {
                     audio.Update();
@@ -159,7 +162,33 @@ namespace osu.Framework.Tests.Latency
                 Assert.That(sound.Cancelled, Is.EqualTo(reject));
                 Assert.That(channel.Playing, Is.EqualTo(!reject));
                 if (reject)
+                {
                     audio.RunOnAudioThread(() => Assert.That(BassMix.ChannelGetMixer(prepared), Is.Zero));
+                    Assert.That(history.SlowestHit.Requested, Is.Zero);
+                }
+                else
+                {
+                    var hit = history.SlowestHit;
+                    Assert.That(hit.Requested, Is.InRange(at, hit.Dispatched));
+                    Assert.That(hit.Judged, Is.InRange(at, hit.Requested));
+                    // Device zero has no physical output. Pull one block through a decoding mixer.
+                    audio.RunOnAudioThread(() =>
+                    {
+                        int sink = BassMix.CreateMixerStream(48000, 2, BassFlags.Decode | BassFlags.MixerNonStop);
+                        try
+                        {
+                            Assert.That(BassMix.MixerRemoveChannel(prepared), Is.True);
+                            Assert.That(BassMix.MixerAddChannel(sink, prepared, BassFlags.MixerChanNoRampin), Is.True);
+                            var data = new byte[4096];
+                            Assert.That(Bass.ChannelGetData(sink, data, data.Length), Is.EqualTo(data.Length));
+                        }
+                        finally
+                        {
+                            Bass.StreamFree(sink);
+                        }
+                    });
+                    Assert.That(history.SlowestHit.Mixed, Is.GreaterThanOrEqualTo(hit.Requested));
+                }
             }
             finally
             {
@@ -168,7 +197,7 @@ namespace osu.Framework.Tests.Latency
             }
         }
 
-        private sealed class Commit(GameplayTimeline.JudgementWorker<DirectHitsound> worker, bool reject) : IInputStateChangeHandler
+        private sealed class Commit(GameplayTimeline play, GameplayTimeline.JudgementWorker<DirectHitsound> worker, bool reject) : IInputStateChangeHandler
         {
             public bool Adopted;
 
@@ -177,6 +206,7 @@ namespace osu.Framework.Tests.Latency
                 if (reject) return;
                 Adopted = worker.Current!.Consume();
                 worker.Consume();
+                play.RecordScore();
             }
         }
 
