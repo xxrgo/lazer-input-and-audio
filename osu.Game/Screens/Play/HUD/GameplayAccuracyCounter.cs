@@ -8,6 +8,7 @@ using osu.Game.Configuration;
 using osu.Game.Graphics.UserInterface;
 using osu.Game.Localisation.HUD;
 using osu.Game.Rulesets.Scoring;
+using osu.Game.Utils;
 
 namespace osu.Game.Screens.Play.HUD
 {
@@ -18,6 +19,19 @@ namespace osu.Game.Screens.Play.HUD
 
         [Resolved]
         private ScoreProcessor scoreProcessor { get; set; } = null!;
+
+        private double displayedAccuracy;
+
+        protected override void UpdateDisplay()
+        {
+            // Match FormatAccuracy without rounding the value used by the rolling transform.
+            double accuracy = DisplayedCount.FloorToDecimalDigits(4);
+            if (IsLoaded && accuracy == displayedAccuracy)
+                return;
+
+            displayedAccuracy = accuracy;
+            base.UpdateDisplay();
+        }
 
         protected override void LoadComplete()
         {

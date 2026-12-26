@@ -21,7 +21,7 @@ namespace osu.Game.Rulesets.Osu.Skinning.Default
         private OsuSpriteText bonusCounter = null!;
 
         private Container spmContainer = null!;
-        private OsuSpriteText spmCounter = null!;
+        private SpinnerSpmCounter spmCounter = null!;
 
         [Resolved]
         private OsuColour colours { get; set; } = null!;
@@ -62,7 +62,7 @@ namespace osu.Game.Rulesets.Osu.Skinning.Default
                     Y = 120,
                     Children = new[]
                     {
-                        spmCounter = new OsuSpriteText
+                        spmCounter = new SpinnerSpmCounter
                         {
                             Anchor = Anchor.TopCentre,
                             Origin = Anchor.TopCentre,
@@ -112,10 +112,7 @@ namespace osu.Game.Rulesets.Osu.Skinning.Default
             });
 
             spinsPerMinute = drawableSpinner.SpinsPerMinute.GetBoundCopy();
-            spinsPerMinute.BindValueChanged(spm =>
-            {
-                spmCounter.Text = Math.Truncate(spm.NewValue).ToString(@"#0");
-            }, true);
+            spinsPerMinute.BindValueChanged(spmCounter.UpdateSpeed, true);
         }
 
         protected override void Update()

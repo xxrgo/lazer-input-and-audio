@@ -21,7 +21,7 @@ namespace osu.Game.Rulesets.Osu.Skinning.Argon
         private OsuSpriteText bonusCounter = null!;
 
         private Container spmContainer = null!;
-        private OsuSpriteText spmCounter = null!;
+        private SpinnerSpmCounter spmCounter = null!;
 
         [BackgroundDependencyLoader]
         private void load(DrawableHitObject drawableHitObject)
@@ -56,7 +56,7 @@ namespace osu.Game.Rulesets.Osu.Skinning.Argon
                     Y = 60,
                     Children = new[]
                     {
-                        spmCounter = new OsuSpriteText
+                        spmCounter = new SpinnerSpmCounter
                         {
                             Anchor = Anchor.TopCentre,
                             Origin = Anchor.TopCentre,
@@ -106,10 +106,7 @@ namespace osu.Game.Rulesets.Osu.Skinning.Argon
             });
 
             spinsPerMinute = drawableSpinner.SpinsPerMinute.GetBoundCopy();
-            spinsPerMinute.BindValueChanged(spm =>
-            {
-                spmCounter.Text = Math.Truncate(spm.NewValue).ToString(@"#0");
-            }, true);
+            spinsPerMinute.BindValueChanged(spmCounter.UpdateSpeed, true);
         }
 
         protected override void Update()
