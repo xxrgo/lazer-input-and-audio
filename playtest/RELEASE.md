@@ -12,7 +12,7 @@ Merry Christmas! This is the last planned feature release. I’ll keep the fork 
 - **Check what happened during a hitch.** Enable **Settings → Input and audio → Diagnostics → Record frame timings**, play osu! or osu!mania, then return to the same section. It shows the three slowest frames and the timing of a scored input. The recorder is off by default and keeps measurements in memory.
 - **More consistent replays.** Uncapped plays preserve fractional timestamps at judgement boundaries. New local osu! replays with precise timing also remember how slider ticks were judged when switching profiles. The jitter counter handles steady fractional frame intervals.
 
-At 8,000 simulated updates/s, the update thread allocated about 49–52% less in spinner scenes, 44% less during circle replay and 4% less on dense circles compared with Playtest 4. The change in mania was small and varied across runs. Update times were mixed. Some high-rate cases had slower p99s. See the [measurements and limits](https://github.com/xxrgo/lazer-input-and-audio/blob/playtest-5/playtest/PLAYTEST-5-RESULTS.md) before drawing conclusions about responsiveness.
+In the spinner tests, Playtest 5 allocated about half as much memory as Playtest 4. Mania saw little change in allocations and a higher p99 update time. [See the numbers](https://github.com/xxrgo/lazer-input-and-audio/blob/master/playtest/PLAYTEST-5-RESULTS.md).
 
 ### Getting started
 
