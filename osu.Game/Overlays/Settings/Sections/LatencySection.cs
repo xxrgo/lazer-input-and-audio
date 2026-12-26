@@ -3,29 +3,43 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Threading.Tasks;
 using osu.Framework.Allocation;
+using osu.Framework.Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Latency;
 using osu.Framework.Localisation;
+using osu.Framework.Screens;
 using osu.Game.Configuration;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.UserInterfaceV2;
+using osu.Game.Screens;
+using osu.Game.Screens.Select;
+using osu.Game.Screens.Utility;
 
 namespace osu.Game.Overlays.Settings.Sections
 {
     internal sealed partial class LatencySection : SettingsSection
     {
         public override LocalisableString Header => "Input and audio";
+        public override bool IsPresent => base.IsPresent && profiles?.BlindTesting != true;
         public override Drawable CreateIcon() => new OsuSpriteText { Text = "A/B", Font = OsuFont.GetFont(size: 17, weight: FontWeight.Bold) };
 
         private readonly LatencyProfiles profiles;
         private readonly Dictionary<LatencyMode, FormCheckBox> switches = [];
         private readonly PresetDropdown preset;
         private readonly SettingsButtonV2 compare = new SettingsButtonV2();
+        private readonly SettingsButtonV2 blind = new SettingsButtonV2
+        {
+            Text = "Start a blind test",
+            Keywords = ["A/B", "latency certifier", "comparison"]
+        };
         private readonly OsuTextFlowContainer status = paragraph();
         private readonly OsuTextFlowContainer audio = paragraph();
+        private readonly OsuTextFlowContainer timings = paragraph();
+        private Task<string>? displayedTiming;
         private AsioControls? asio;
         private bool updating;
         private int revision = -1;
@@ -45,7 +59,15 @@ namespace osu.Game.Overlays.Settings.Sections
         };
 
         [BackgroundDependencyLoader]
-        private void load() => BuildControls();
+        private void load(IPerformFromScreenRunner? performer)
+        {
+            blind.Action = () =>
+            {
+                if (!profiles.Playing && !profiles.BlindTesting)
+                    performer?.PerformFromScreen(screen => screen.Push(new BlindTestScreen()), [typeof(SoloSongSelect)]);
+            };
+            BuildControls();
+        }
 
         internal void BuildControls()
         {
@@ -55,6 +77,7 @@ namespace osu.Game.Overlays.Settings.Sections
             compare.Action = profiles.Compare;
             controls.Add(compare);
             controls.Add(new SettingsItemV2(preset) { ShowRevertToDefaultButton = false });
+            controls.Add(blind);
             preset.Current.ValueChanged += selection => profiles.Select(selection.NewValue);
 
             foreach (var items in LatencyOption.All.Where(option => profiles.Supported.HasFlag(option.Bit)).GroupBy(option => option.Group))
@@ -80,6 +103,18 @@ namespace osu.Game.Overlays.Settings.Sections
                 Add(group);
             }
 
+            var diagnostics = new Group("Diagnostics");
+            var record = new FormCheckBox
+            {
+                Caption = "Record frame timings",
+                HintText = "Show slow frames and input timing here after an osu! or mania play. Works with A and B. Timings stay in memory.",
+                Current = profiles.RecordFrameTimings
+            };
+            diagnostics.Add(new SettingsItemV2(record) { Keywords = ["hitches", "stutter", "latency"] });
+            diagnostics.Add(timings);
+            record.Current.BindValueChanged(v => timings.Alpha = v.NewValue ? 1 : 0, true);
+            Add(diagnostics);
+
             RefreshChoices();
         }
 
@@ -97,6 +132,11 @@ namespace osu.Game.Overlays.Settings.Sections
             string changes = count == 1 ? "1 change" : $"{count} changes";
             bool stock = profiles.Selected == LatencyMode.Stock;
             compare.Text = stock ? $"Try {changes} (B)" : "Compare with stock (A)";
+            blind.Enabled.Value = !profiles.Playing && BlindComparison.CanCompare(profiles.Saved);
+            blind.TooltipText = profiles.Playing
+                ? "Finish your play before starting a blind test."
+                : !blind.Enabled.Value ? "Choose a live gameplay preset. Device switching and automatic play are outside this test."
+                : "Play the same osu! or mania map with stock timing and your saved mix in a hidden order. Audio device settings stay fixed.";
             status.Text = profiles.Playing && (profiles.Selected != LatencyLab.Mode || profiles.AsioChangePending)
                 ? "Your changes will apply after this play."
                 : stock ? "A · Stock. Turn on any option below to try it on its own." : $"B · {changes} enabled. Switching to stock saves your choices.";
@@ -108,6 +148,12 @@ namespace osu.Game.Overlays.Settings.Sections
             base.Update();
             if (revision != profiles.Revision)
                 RefreshChoices();
+
+            if (!profiles.Playing && profiles.LastTiming is { IsCompletedSuccessfully: true } report && displayedTiming != report)
+            {
+                displayedTiming = report;
+                timings.Text = report.GetResultSafely();
+            }
 
             if (audio.Parent == null || Time.Current < nextAudioRead) return;
             nextAudioRead = Time.Current + 500;

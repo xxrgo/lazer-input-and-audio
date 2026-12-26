@@ -1,20 +1,28 @@
 // Licensed under the MIT Licence. See LICENCE at the repository root.
 
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using osu.Framework;
+using osu.Framework.Bindables;
 using osu.Framework.Latency;
 
 namespace osu.Game.Configuration
 {
     internal sealed class LatencyProfiles
     {
-        public const LatencyMode InputOnly = LatencyMode.NativeInput | LatencyMode.AbsoluteTablet |
-                                             LatencyMode.EventOrder | LatencyMode.EventTime | LatencyMode.LateCursor | LatencyMode.WakeOnInput;
+        private const LatencyMode original_input = LatencyMode.NativeInput | LatencyMode.AbsoluteTablet | LatencyMode.EventOrder |
+                                                   LatencyMode.EventTime | LatencyMode.LateCursor | LatencyMode.WakeOnInput;
 
-        public const LatencyMode AudioTiming = LatencyMode.DetectPeriod | LatencyMode.DeviceDelay | LatencyMode.FrameTimeline |
-                                               LatencyMode.MusicClock | LatencyMode.ConfirmJumps;
+        private const LatencyMode original_clock = LatencyMode.DetectPeriod | LatencyMode.DeviceDelay | LatencyMode.FrameTimeline |
+                                                   LatencyMode.MusicClock | LatencyMode.ConfirmJumps;
 
-        public const LatencyMode Combined = InputOnly | AudioTiming;
+        // The original starter profile also supplies defaults for older config keys.
+        public const LatencyMode Combined = original_input | original_clock;
+        public const LatencyMode InputOnly = original_input | LatencyMode.IndependentJudgement | LatencyMode.MultimediaScheduling |
+                                             LatencyMode.ContinuousInput | LatencyMode.IndependentUpdate;
+        public const LatencyMode AudioTiming = original_clock | LatencyMode.HoldClockOnGap;
+        private const LatencyMode live_hitsounds = LatencyMode.ImmediateSamples | LatencyMode.PreloadSamples | LatencyMode.DirectHitsounds;
+        public const LatencyMode Gameplay = InputOnly | AudioTiming | live_hitsounds;
 
         // Playtest 3 clamps larger values to all 25 bits set, enabling exclusive
         // output on downgrade. Store subsequent options in separate config keys.
@@ -33,8 +41,13 @@ namespace osu.Game.Configuration
 
         private readonly OsuConfigManager config;
         private object? player;
+        private BlindComparison? comparison;
 
         public bool Playing => player != null;
+        public bool BlindTesting => comparison != null;
+        public Bindable<bool> RecordFrameTimings => config.GetBindable<bool>(OsuSetting.RecordFrameTimings);
+        public TimingHistory? History { get; private set; }
+        public Task<string>? LastTiming { get; private set; }
         public LatencyMode Supported { get; }
         public int Revision { get; private set; }
         public LatencyMode Selected { get; private set; }
@@ -63,9 +76,11 @@ namespace osu.Game.Configuration
             var presets = new Dictionary<LatencyMode, string>
             {
                 [LatencyMode.Stock] = "Stock",
-                [Combined & Supported] = "Input + song clock",
+                [Gameplay & Supported] = "Input + song clock + hitsounds",
                 [InputOnly & Supported] = "Input only",
                 [AudioTiming & Supported] = "Song clock only",
+                [live_hitsounds | LatencyMode.IndependentJudgement | LatencyMode.IndependentUpdate] = "Judgement + live hitsounds",
+                [Combined & Supported] = "Input + song clock (Playtest 4)",
                 [Supported & ~manual_options] = platform == RuntimeInfo.Platform.Windows
                     ? "All except exclusive audio, ASIO and uncapped FPS"
                     : "All except uncapped FPS"
@@ -101,6 +116,7 @@ namespace osu.Game.Configuration
 
         public void SelectAsio(string device, int frames, int outputPair)
         {
+            if (BlindTesting) return;
             if (device == AsioDevice && frames == AsioBuffer && outputPair == AsioPair) return;
             config.SetValue(OsuSetting.AsioDeviceName, device);
             config.SetValue(OsuSetting.AsioBufferFrames, frames);
@@ -110,6 +126,7 @@ namespace osu.Game.Configuration
 
         public void Select(LatencyMode mode)
         {
+            if (BlindTesting) return;
             mode &= Supported;
             if (mode == Selected) return;
 
@@ -126,10 +143,28 @@ namespace osu.Game.Configuration
 
         public void Compare() => Select(Selected == LatencyMode.Stock ? Saved : LatencyMode.Stock);
 
+        public BlindComparison? BeginBlindTest()
+        {
+            if (BlindTesting || Playing || LatencyLab.PlaybackActive || !BlindComparison.CanCompare(Saved))
+                return null;
+
+            comparison = new BlindComparison(Selected, Saved, endBlindTest);
+            Revision++;
+            return comparison;
+        }
+
+        private void endBlindTest()
+        {
+            comparison = null;
+            changed();
+        }
+
         // A break or pause releases the input reader but keeps this play's selection.
         public void Enter(object owner)
         {
             player = owner;
+            // Keep the same measurement on both sides of a comparison, including across breaks.
+            History = !BlindTesting && config.Get<bool>(OsuSetting.RecordFrameTimings) ? new TimingHistory() : null;
             LatencyLab.PlaybackActive = true;
             Revision++;
         }
@@ -138,6 +173,9 @@ namespace osu.Game.Configuration
         {
             if (player != owner) return;
             player = null;
+            if (History is { HasSamples: true } history)
+                LastTiming = history.DescribeAsync();
+            History = null;
             LatencyLab.PlaybackActive = false;
             changed();
         }

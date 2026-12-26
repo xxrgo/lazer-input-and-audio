@@ -3,9 +3,13 @@
 using System.Linq;
 using NUnit.Framework;
 using osu.Framework;
+using osu.Framework.Allocation;
 using osu.Framework.Graphics.Containers;
+using osu.Framework.Graphics.Sprites;
 using osu.Framework.Latency;
 using osu.Framework.Testing;
+using osu.Game.Configuration;
+using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.UserInterfaceV2;
 using osu.Game.Overlays;
 using osu.Game.Overlays.Settings;
@@ -18,6 +22,9 @@ namespace osu.Game.Tests.NonVisual
     [NonParallelizable]
     public partial class LatencySectionTest : OsuTestScene
     {
+        [Resolved(CanBeNull = true)]
+        private LatencyProfiles? profiles { get; set; }
+
         [Test]
         public void DesktopSettingsIncludeTheLiveProfile()
         {
@@ -27,6 +34,46 @@ namespace osu.Game.Tests.NonVisual
             AddStep("open settings", () => Child = settings = new SettingsOverlay { State = { Value = Visibility.Visible } });
             AddUntilStep("input and audio section loaded", () =>
                 settings.SectionsContainer.ChildrenOfType<LatencySection>().SingleOrDefault()?.IsLoaded == true);
+        }
+
+        [Test]
+        public void RecordingAppearsAfterPlayAndCanBeHidden()
+        {
+            if (!RuntimeInfo.IsDesktop) return;
+
+            SettingsOverlay settings = null!;
+            FormCheckBox record = null!;
+            OsuTextFlowContainer report = null!;
+            AddStep("open settings", () => Child = settings = new SettingsOverlay { State = { Value = Visibility.Visible } });
+            AddUntilStep("section loaded", () => settings.SectionsContainer.ChildrenOfType<LatencySection>().SingleOrDefault()?.IsLoaded == true);
+            AddStep("enable diagnostics", () =>
+            {
+                var section = settings.SectionsContainer.ChildrenOfType<LatencySection>().Single();
+                settings.SectionsContainer.ScrollTo(section);
+                var group = section.Children.OfType<SettingsSubsection>().Last();
+                report = group.Children.OfType<OsuTextFlowContainer>().Single();
+                record = group.Children.OfType<SettingsItemV2>().Select(row => row.Control).OfType<FormCheckBox>().Single();
+                Assert.That(record.Current.Value, Is.False);
+                record.Current.Value = true;
+            });
+            AddStep("complete a synthetic frame", () =>
+            {
+                var player = new object();
+                profiles!.Enter(player);
+                try
+                {
+                    var frames = new TimingHistory.Frames(profiles.History!);
+                    frames.Update(0, 10, 20);
+                    frames.Submit(0, 10, 12, 21, 32, 40);
+                }
+                finally
+                {
+                    profiles.Leave(player);
+                }
+            });
+            AddUntilStep("timing text visible", () => report.Alpha == 1 && report.Children.OfType<SpriteText>().Any(t => t.Text.ToString().Contains("longest")));
+            AddStep("disable diagnostics", () => record.Current.Value = false);
+            AddAssert("hide the report", () => report.Alpha == 0);
         }
 
         [Test]

@@ -3,6 +3,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using osu.Framework;
 using osu.Framework.Latency;
@@ -75,6 +76,56 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(LatencyLab.Mode, Is.EqualTo(mix));
             choices.Compare();
             Assert.That(LatencyLab.Mode, Is.EqualTo(LatencyMode.Stock));
+        }
+
+        [Test]
+        public async Task TimingHistoryIsSeparateFromBothProfiles()
+        {
+            object player = new object();
+            const LatencyMode mix = LatencyMode.EventTime | LatencyMode.UncapGameplay;
+            using (var config = new OsuConfigManager(storage))
+            {
+                var profiles = new LatencyProfiles(config);
+                profiles.Select(mix);
+                profiles.Enter(player);
+                Assert.That(profiles.History, Is.Null);
+                using var section = new LatencySection(profiles);
+                section.BuildControls();
+                var toggle = section.Children.OfType<SettingsSubsection>().SelectMany(g => g.Children)
+                                    .OfType<SettingsItemV2>().Select(i => i.Control).OfType<FormCheckBox>()
+                                    .Single(c => c.Caption.ToString() == "Record frame timings");
+                Assert.That(toggle.Current.Value, Is.False);
+                toggle.Current.Value = true;
+                Assert.That(profiles.History, Is.Null);
+                profiles.Leave(player);
+                profiles.Compare();
+                Assert.That(config.Get<int>(OsuSetting.InputTimingSelection), Is.Zero);
+                Assert.That(config.Get<int>(OsuSetting.InputTimingExtraSelection), Is.Zero);
+                Assert.That(config.Get<int>(OsuSetting.InputTimingSaved), Is.EqualTo((int)LatencyMode.EventTime));
+                Assert.That(config.Get<int>(OsuSetting.InputTimingExtraSaved), Is.EqualTo((int)LatencyMode.UncapGameplay));
+                config.Save();
+            }
+
+            using var restored = new OsuConfigManager(storage);
+            var choices = new LatencyProfiles(restored);
+            choices.Enter(player);
+            Assert.That(choices.Selected, Is.EqualTo(LatencyMode.Stock));
+            var recording = choices.History;
+            Assert.That(recording, Is.Not.Null);
+            new TimingHistory.Frames(recording!).Update(0, 1, 101);
+            choices.Leave(new object());
+            Assert.That(choices.History, Is.SameAs(recording));
+            Assert.That(choices.LastTiming, Is.Null);
+            choices.Leave(player);
+            Assert.That(choices.History, Is.Null);
+            var report = choices.LastTiming;
+            Assert.That(await report!, Does.Contain("longest update"));
+            choices.Compare();
+            Assert.That(choices.Selected, Is.EqualTo(mix));
+            choices.Enter(player);
+            Assert.That(choices.History, Is.Not.Null.And.Not.SameAs(recording));
+            choices.Leave(player);
+            Assert.That(choices.LastTiming, Is.SameAs(report), "A replay or an empty play must not erase the last live measurements.");
         }
 
         [Test]
@@ -191,9 +242,55 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(restored.Presets.Keys, Does.Contain(b));
         }
 
-        [TestCase(RuntimeInfo.Platform.Windows, 11)]
-        [TestCase(RuntimeInfo.Platform.Linux, 7)]
-        [TestCase(RuntimeInfo.Platform.macOS, 7)]
+        [TestCase(RuntimeInfo.Platform.Windows)]
+        [TestCase(RuntimeInfo.Platform.macOS)]
+        [TestCase(RuntimeInfo.Platform.Linux)]
+        public void SharedDesktopMixSurvivesReloadAndBothComparisons(RuntimeInfo.Platform platform)
+        {
+            // Keep this independent of the supported mask. A platform regression can leave the count unchanged.
+            const LatencyMode shared = LatencyMode.AbsoluteTablet | LatencyMode.EventOrder | LatencyMode.LateCursor | LatencyMode.ContinuousInput |
+                                       LatencyMode.EventTime | LatencyMode.WakeOnInput | LatencyMode.ExpiryGuard | LatencyMode.IndependentJudgement |
+                                       LatencyMode.IndependentUpdate | LatencyMode.UncapGameplay | LatencyMode.ReduceGameplayWork |
+                                       LatencyMode.FramePacing | LatencyMode.PreciseFrameWait | LatencyMode.MusicClock | LatencyMode.ConfirmJumps |
+                                       LatencyMode.ImmediateSamples | LatencyMode.PreloadSamples | LatencyMode.DirectHitsounds;
+
+            using (var config = new OsuConfigManager(storage))
+            {
+                var original = new LatencyProfiles(config, RuntimeInfo.Platform.Windows);
+                original.Select(shared);
+                original.Compare();
+                config.Save();
+            }
+
+            using var loaded = new OsuConfigManager(storage);
+            var profiles = new LatencyProfiles(loaded, platform);
+            Assert.That(profiles.Supported & shared, Is.EqualTo(shared));
+            Assert.That(profiles.Selected, Is.EqualTo(LatencyMode.Stock));
+            Assert.That(profiles.Saved, Is.EqualTo(shared));
+
+            var all = profiles.Presets.Single(p => p.Value.StartsWith("All except", StringComparison.Ordinal)).Key;
+            Assert.That(all & shared, Is.EqualTo(shared & ~LatencyMode.UncapGameplay));
+
+            profiles.Compare();
+            Assert.That(LatencyLab.Mode, Is.EqualTo(shared));
+            using (var test = profiles.BeginBlindTest()!)
+            {
+                Assert.That(test.StartSample(), Is.True);
+                var first = LatencyLab.Mode;
+                Assert.That(test.FinishSample(true), Is.True);
+                Assert.That(test.StartSample(), Is.True);
+                Assert.That(new[] { first, LatencyLab.Mode }, Is.EquivalentTo(new[] { LatencyMode.Stock, shared }));
+            }
+
+            Assert.That(LatencyLab.Mode, Is.EqualTo(shared));
+            profiles.Compare();
+            Assert.That(LatencyLab.Mode, Is.EqualTo(LatencyMode.Stock));
+            Assert.That(profiles.Saved, Is.EqualTo(shared));
+        }
+
+        [TestCase(RuntimeInfo.Platform.Windows, 19)]
+        [TestCase(RuntimeInfo.Platform.Linux, 13)]
+        [TestCase(RuntimeInfo.Platform.macOS, 13)]
         public void EachCheckboxControlsOneFeature(RuntimeInfo.Platform platform, int combinedCount)
         {
             using var config = new OsuConfigManager(storage);
@@ -212,17 +309,40 @@ namespace osu.Game.Tests.NonVisual
             var rows = controls.OfType<SettingsItemV2>().Select(row => row.Control).OfType<FormCheckBox>().ToArray();
             var compare = controls.OfType<SettingsButtonV2>().First();
             var preset = controls.OfType<SettingsItemV2>().Select(row => row.Control).OfType<FormDropdown<LatencyMode>>().Single();
-            Assert.That(rows.Length, Is.EqualTo(options.Length));
+            Assert.That(rows.Length, Is.EqualTo(options.Length + 1));
+            Assert.That(rows[^1].Caption.ToString(), Is.EqualTo("Record frame timings"));
             Assert.That(preset.Current.Value, Is.EqualTo(LatencyMode.Stock));
 
-            preset.Current.Value = LatencyProfiles.Combined & profiles.Supported;
+            Assert.That(controls.OfType<SettingsButtonV2>().Any(b => b.Text.ToString().Contains("blind", StringComparison.OrdinalIgnoreCase)), Is.True);
+            var all = profiles.Presets.Single(p => p.Value.StartsWith("All except", StringComparison.Ordinal)).Key;
+            const LatencyMode manual = LatencyMode.AsioOutput | LatencyMode.NegotiateOutput | LatencyMode.UncapGameplay;
+            Assert.That(all, Is.EqualTo(profiles.Supported & ~manual));
+            Assert.That(options.Count(o => all.HasFlag(o.Bit)), Is.EqualTo(platform == RuntimeInfo.Platform.Windows ? 27 : 17));
+            Assert.That(profiles.Presets.Keys.All(p => (p & manual) == 0), Is.True);
+            foreach (var mode in profiles.Presets.Keys.Where(m => m != LatencyMode.Stock))
+            {
+                preset.Current.Value = mode;
+                section.RefreshChoices();
+                Assert.That(rows.Take(options.Length).Select(c => c.Current.Value), Is.EqualTo(options.Select(i => mode.HasFlag(i.Bit))));
+                compare.Action();
+                section.RefreshChoices();
+                Assert.That(profiles.Selected, Is.EqualTo(LatencyMode.Stock));
+                compare.Action();
+                section.RefreshChoices();
+                Assert.That(profiles.Selected, Is.EqualTo(mode));
+            }
+
+            preset.Current.Value = LatencyProfiles.Gameplay & profiles.Supported;
             section.RefreshChoices();
+            Assert.That(profiles.Selected.HasFlag(LatencyMode.IndependentJudgement | LatencyMode.DirectHitsounds |
+                                                 LatencyMode.PreloadSamples | LatencyMode.ImmediateSamples | LatencyMode.IndependentUpdate), Is.True);
+            Assert.That(profiles.Selected.HasFlag(LatencyMode.HoldClockOnGap), Is.EqualTo(platform == RuntimeInfo.Platform.Windows));
             Assert.That(rows.Count(r => r.Current.Value), Is.EqualTo(combinedCount));
             compare.Action();
             section.RefreshChoices();
             Assert.That(preset.Current.Value, Is.EqualTo(LatencyMode.Stock));
 
-            for (int i = 0; i < rows.Length; i++)
+            for (int i = 0; i < options.Length; i++)
             {
                 var mode = options[i].Bit;
                 rows[i].Current.Value = true;

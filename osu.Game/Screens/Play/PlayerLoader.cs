@@ -94,6 +94,8 @@ namespace osu.Game.Screens.Play
         /// </summary>
         protected bool WindowShouldBeActiveForGameplayStart { get; init; } = true;
 
+        protected virtual bool FetchLeaderboard => true;
+
         private FillFlowContainer disclaimers = null!;
         private GridContainer sideContent = null!;
 
@@ -354,6 +356,7 @@ namespace osu.Game.Screens.Play
 
         private void refetchLeaderboard(bool force)
         {
+            if (!FetchLeaderboard) return;
             leaderboardManager?.FetchWithCriteria(new LeaderboardCriteria(
                 Beatmap.Value.BeatmapInfo,
                 Ruleset.Value,

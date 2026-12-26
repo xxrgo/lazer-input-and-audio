@@ -47,6 +47,7 @@ namespace osu.Game.Configuration
             SetDefault(OsuSetting.AsioDeviceName, string.Empty);
             SetDefault(OsuSetting.AsioBufferFrames, 0, 0, 384000);
             SetDefault(OsuSetting.AsioOutputPair, 0, 0);
+            SetDefault(OsuSetting.RecordFrameTimings, false);
 
             // UI/selection defaults
             SetDefault(OsuSetting.Ruleset, string.Empty);
@@ -524,5 +525,6 @@ namespace osu.Game.Configuration
         AsioDeviceName,
         AsioBufferFrames,
         AsioOutputPair,
+        RecordFrameTimings,
     }
 }

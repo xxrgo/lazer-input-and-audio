@@ -410,6 +410,8 @@ namespace osu.Game.Screens.Play
             {
                 HealthProcessor.ApplyResult(r);
                 ScoreProcessor.ApplyResult(r);
+                if (r.IsHit)
+                    liveTimeline?.RecordScore();
                 GameplayState.ApplyResult(r);
             };
 
@@ -567,9 +569,9 @@ namespace osu.Game.Screens.Play
             if (latencyProfiles == null || DrawableRuleset?.FrameStableClock is not FrameStabilityContainer frameClock)
                 return;
 
-            if (enabled && liveTimeline == null && (LatencyLab.Mode != LatencyMode.Stock || TimingStatistics.Enabled))
+            if (enabled && liveTimeline == null && (LatencyLab.Mode != LatencyMode.Stock || TimingStatistics.Enabled || latencyProfiles.History != null))
             {
-                liveTimeline = LatencyLab.BeginPlay();
+                liveTimeline = LatencyLab.BeginPlay(latencyProfiles.History);
                 frameClock.LiveTimeline = liveTimeline;
                 if (liveTimeline.Has(LatencyMode.IndependentJudgement))
                     frameClock.Judgement = new LiveJudgement.Session(DrawableRuleset, liveTimeline);

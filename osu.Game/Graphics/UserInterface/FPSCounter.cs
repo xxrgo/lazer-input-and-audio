@@ -21,6 +21,12 @@ namespace osu.Game.Graphics.UserInterface
 {
     public partial class FPSCounter : VisibilityContainer, IHasCustomTooltip
     {
+        [Resolved(CanBeNull = true)]
+        private LatencyProfiles? profiles { get; set; }
+
+        // Hide both rates during a blind test without changing the player's display preference.
+        public override bool IsPresent => base.IsPresent && profiles?.BlindTesting != true;
+
         private OsuSpriteText counterUpdateFrameTime = null!;
         private OsuSpriteText counterDrawFPS = null!;
 
