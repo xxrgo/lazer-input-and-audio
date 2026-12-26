@@ -6,7 +6,7 @@ An unofficial fork of [lazer 2026.1223.1](https://github.com/ppy/osu/releases/ta
 
 For Linux and macOS, check the [release assets](https://github.com/xxrgo/lazer-input-and-audio/releases) for your architecture. Close lazer, extract the archive into a new folder and follow the [setup instructions](PLAYTEST.md) to copy the required libraries from your installed game.
 
-In **Settings → Input and audio**, choose **Input + song clock** for 11 changes on Windows or seven on macOS and Linux. You can also build your own mix. **A** uses stock timing. **B** restores the changes you picked.
+In **Settings → Input and audio**, choose a preset or build your own mix. **A** uses stock timing. **B** restores the changes you picked. **All except…** enables every supported change except exclusive WASAPI, ASIO and uncapped gameplay.
 
 ### Why this fork exists
 
@@ -14,7 +14,21 @@ I’ve spent months researching input and audio timing. I built this fork so pla
 
 The [code](https://github.com/xxrgo/lazer-input-and-audio/compare/a5b90d20b69ea20dbb64e8d363215fe8166bccd7...master) and [benchmark methods and results](https://gist.github.com/xxrgo/f669c250d67b14e2f28860ce3e243bb4) are open to scrutiny. If you spot a flaw in a test, get different results or find that stock feels better, [I’d like to hear about it](https://github.com/xxrgo/lazer-input-and-audio/issues/new/choose).
 
-**Release history** · [Playtest 4](#new-in-playtest-4) · [Playtest 3](#new-in-playtest-3) · [Playtest 2](#new-in-playtest-2) · [Timing benchmarks and test methods](https://gist.github.com/xxrgo/f669c250d67b14e2f28860ce3e243bb4)
+**Release history** · [Playtest 5](#new-in-playtest-5) · [Playtest 4](#new-in-playtest-4) · [Playtest 3](#new-in-playtest-3) · [Playtest 2](#new-in-playtest-2) · [Playtest 5 benchmarks](playtest/PLAYTEST-5-RESULTS.md) · [Playtest 4 benchmarks](https://gist.github.com/xxrgo/f669c250d67b14e2f28860ce3e243bb4)
+
+### New in Playtest 5
+
+[Playtest 5](https://github.com/xxrgo/lazer-input-and-audio/releases/tag/playtest-5) is the last planned feature release. I’ll keep the fork compatible as osu! updates. Thanks to everyone who tested a build, shared feedback or reported a bug.
+
+[Start a blind test](PLAYTEST.md#blind-test) to compare stock timing and your saved mix on a real osu! or osu!mania map. Play the same section twice, vote for the more responsive play or choose no difference. You’ll see the order and your picks after five rounds. Device settings stay fixed.
+
+**18 of the 30 timing switches** are available on Windows, macOS and Linux. They include separate judgement, direct hitsounds and sample preloading. The blind test and frame recorder are available separately on all three platforms.
+
+The new **Input + song clock + hitsounds** preset selects 19 changes on Windows or 13 on macOS and Linux. **All except…** selects 27 on Windows or 17 on macOS and Linux. The original Playtest 4 preset and manual A/B button remain available. Your saved mix is unchanged.
+
+Playtest 5 reduces repeated allocations in cursor movement, spinner and accuracy counters, active object sorting, keysound lookup and replay playback. It also preserves fractional hit timing in uncapped replays and fixes the jitter display at steady frame rates.
+
+To investigate a hitch, turn on [Record frame timings](PLAYTEST.md#check-a-hitch-after-playing). Check the same section after a play. The recorder is optional and leaves frame pacing unchanged. See [measurements and limits](playtest/PLAYTEST-5-RESULTS.md).
 
 ### New in Playtest 4
 
