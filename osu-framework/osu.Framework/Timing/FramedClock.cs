@@ -83,19 +83,20 @@ namespace osu.Framework.Timing
                 {
                     FramesPerSecond = (int)Math.Ceiling(framesSinceLastCalculation * 1000f / timeSinceLastCalculation);
 
-                    // simple stddev
                     double sum = 0;
-                    double sumOfSquares = 0;
+                    foreach (double v in betweenFrameTimes)
+                        sum += v;
 
+                    // Subtracting two nearly equal squares can produce a negative variance on steady frames.
+                    double avg = sum / betweenFrameTimes.Length;
+                    double squaredDeviations = 0;
                     foreach (double v in betweenFrameTimes)
                     {
-                        sum += v;
-                        sumOfSquares += v * v;
+                        double deviation = v - avg;
+                        squaredDeviations += deviation * deviation;
                     }
 
-                    double avg = sum / betweenFrameTimes.Length;
-                    double variance = (sumOfSquares / betweenFrameTimes.Length) - (avg * avg);
-                    Jitter = Math.Sqrt(variance);
+                    Jitter = Math.Sqrt(squaredDeviations / betweenFrameTimes.Length);
                 }
 
                 timeSinceLastCalculation = framesSinceLastCalculation = 0;
