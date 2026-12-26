@@ -1,7 +1,6 @@
 ﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
-using osu.Framework.Input.StateChanges.Events;
 using osu.Framework.Input.States;
 using osuTK;
 
@@ -30,7 +29,7 @@ namespace osu.Framework.Input.StateChanges
                 var lastPosition = mouse.Position;
                 mouse.Position += Delta;
                 mouse.LastSource = this;
-                handler.HandleInputStateChange(new MousePositionChangeEvent(state, this, lastPosition));
+                InputManager.DispatchMousePositionChange(handler, state, this, lastPosition);
             }
         }
     }

@@ -54,6 +54,8 @@ namespace osu.Game.Rulesets.Osu
         public OsuInputManager(RulesetInfo ruleset)
             : base(ruleset, 0, SimultaneousBindingMode.Unique)
         {
+            // RulesetInputManager excludes mouse positions from live judgement and forwards them unchanged.
+            EnableDirectMousePositionHandling<OsuInputManager>();
         }
 
         [BackgroundDependencyLoader]

@@ -977,9 +977,29 @@ namespace osu.Framework.Input
         protected virtual void HandleJoystickAxisChange(JoystickAxisChangeEvent e)
             => GetJoystickAxisEventManagerFor(e.Axis.Source).HandleAxisChange(e.State, e.Axis.Value, e.LastValue);
 
-        protected virtual void HandleMousePositionChange(MousePositionChangeEvent e)
+        private bool directMousePositionHandling;
+
+        /// <summary>
+        /// Opt in only when <typeparamref name="TManager"/> forwards mouse positions unchanged through
+        /// <see cref="HandleInputStateChange"/> and <see cref="HandleMousePositionChange"/>.
+        /// Subclasses may override either callback and must still receive the original event.
+        /// </summary>
+        protected void EnableDirectMousePositionHandling<TManager>() where TManager : InputManager
+            => directMousePositionHandling = GetType() == typeof(TManager);
+
+        internal static void DispatchMousePositionChange(IInputStateChangeHandler handler, InputState state, IInput input, Vector2 lastPosition)
         {
-            var state = e.State;
+            if (handler is InputManager manager && manager.directMousePositionHandling)
+                manager.handleMousePositionChange(state, lastPosition);
+            else
+                handler.HandleInputStateChange(new MousePositionChangeEvent(state, input, lastPosition));
+        }
+
+        protected virtual void HandleMousePositionChange(MousePositionChangeEvent e)
+            => handleMousePositionChange(e.State, e.LastPosition);
+
+        private void handleMousePositionChange(InputState state, Vector2 lastPosition)
+        {
             var mouse = state.Mouse;
 
             if (LatencyLab.Current?.Native != true)
@@ -989,10 +1009,10 @@ namespace osu.Framework.Input
                         handler.FeedbackMousePositionChange(mouse.Position, h == mouseSource);
                 }
 
-            handleMouseMove(state, e.LastPosition);
+            handleMouseMove(state, lastPosition);
 
             foreach (var manager in mouseButtonEventManagers.Values)
-                manager.HandlePositionChange(state, e.LastPosition);
+                manager.HandlePositionChange(state, lastPosition);
 
             updateHoverEvents(state);
         }
