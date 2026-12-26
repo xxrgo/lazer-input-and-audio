@@ -17,7 +17,6 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Cursor;
 using osu.Framework.Input;
 using osu.Framework.Input.Events;
-using osu.Framework.Latency;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
 using osu.Game.Graphics.Cursor;
@@ -319,8 +318,7 @@ namespace osu.Game.Rulesets.UI
 
             replayInputManager.ReplayInputHandler = handler;
             frameStabilityContainer.ReplayInputHandler = handler;
-            frameStabilityContainer.ReplayUsesInputTime = replayScore?.Replay.PreserveInputTime == true &&
-                                                          LatencyLab.Has(LatencyMode.IndependentJudgement);
+            frameStabilityContainer.SetReplayTiming(replayScore?.Replay);
 
             HasReplayLoaded.Value = replayInputManager.ReplayInputHandler != null;
 

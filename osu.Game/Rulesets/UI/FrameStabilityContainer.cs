@@ -13,6 +13,7 @@ using osu.Framework.Latency;
 using osu.Framework.Logging;
 using osu.Framework.Timing;
 using osu.Game.Input.Handlers;
+using osu.Game.Replays;
 using osu.Game.Screens.Play;
 
 namespace osu.Game.Rulesets.UI
@@ -31,7 +32,20 @@ namespace osu.Game.Rulesets.UI
         internal LiveJudgement.Session? Judgement { get; set; }
         internal bool UsesLiveInputTime => LiveTimeline is { IsLive: true, UsesEventTime: true } && !IsRewinding && !hasReplayAttached;
         public bool IsJudgingLive => Judgement?.Active == true && !IsRewinding && !hasReplayAttached;
-        public bool ReplayUsesInputTime { get; internal set; }
+        private ReplaySliderTracking replayTracking;
+        public bool ReplayUsesInputTime => replayTracking == ReplaySliderTracking.Independent;
+        public bool ReplayUsesContinuousInput => replayTracking == ReplaySliderTracking.Continuous;
+
+        internal void SetReplayTiming(Replay? replay)
+        {
+            // Only older fractional replays lack a recorded slider rule.
+            replayTracking = replay switch
+            {
+                { PreserveInputTime: true, SliderTracking: { } mode } => mode,
+                { PreserveInputTime: true } when LatencyLab.Has(LatencyMode.IndependentJudgement) => ReplaySliderTracking.Independent,
+                _ => ReplaySliderTracking.CurrentFrame
+            };
+        }
 
         internal void EndLiveInput()
         {

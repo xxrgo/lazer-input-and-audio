@@ -8,6 +8,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using osu.Game.Online.API;
 using osu.Game.Online.API.Requests.Responses;
+using osu.Game.Replays;
 using osu.Game.Rulesets.Scoring;
 
 namespace osu.Game.Scoring.Legacy
@@ -54,6 +55,9 @@ namespace osu.Game.Scoring.Legacy
 
         [JsonProperty("input_time_us_v1", NullValueHandling = NullValueHandling.Ignore)]
         public string? InputTimeRemainders { get; set; }
+
+        [JsonProperty("slider_tracking_v1", NullValueHandling = NullValueHandling.Ignore)]
+        internal ReplaySliderTracking? SliderTracking { get; set; }
 
         public static LegacyReplaySoloScoreInfo FromScore(ScoreInfo score) => new LegacyReplaySoloScoreInfo
         {

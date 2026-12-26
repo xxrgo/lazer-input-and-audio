@@ -3,11 +3,13 @@
 using System;
 using System.IO;
 using NUnit.Framework;
+using osu.Framework.Latency;
 using osu.Game.Replays;
 using osu.Game.Rulesets.Mania;
 using osu.Game.Rulesets.Mania.Replays;
 using osu.Game.Rulesets.Osu;
 using osu.Game.Rulesets.Osu.Replays;
+using osu.Game.Rulesets.UI;
 using osu.Game.Scoring;
 using osu.Game.Scoring.Legacy;
 using osu.Game.Tests.Beatmaps;
@@ -20,6 +22,39 @@ namespace osu.Game.Tests.NonVisual
     [TestFixture]
     public class LiveInputReplayTest
     {
+        [Test]
+        [NonParallelizable]
+        public void OnlyUnmarkedFractionalReplaysUseTheLegacyProfileFallback()
+        {
+            using var clock = new FrameStabilityContainer();
+            var saved = LatencyLab.Mode;
+            try
+            {
+                var replay = new Replay { PreserveInputTime = true };
+                LatencyLab.Configure(LatencyMode.IndependentJudgement);
+                clock.SetReplayTiming(replay);
+                Assert.That(clock.ReplayUsesInputTime, Is.True);
+                replay.SliderTracking = ReplaySliderTracking.CurrentFrame;
+                clock.SetReplayTiming(replay);
+                Assert.That(clock.ReplayUsesInputTime, Is.False);
+
+                LatencyLab.Configure(LatencyMode.Stock);
+                replay.SliderTracking = ReplaySliderTracking.Continuous;
+                clock.SetReplayTiming(replay);
+                Assert.That(clock.ReplayUsesContinuousInput, Is.True);
+                clock.SetReplayTiming(null);
+                Assert.That(clock.ReplayUsesContinuousInput, Is.False);
+                replay.SliderTracking = ReplaySliderTracking.Independent;
+                replay.PreserveInputTime = false;
+                clock.SetReplayTiming(replay);
+                Assert.That(clock.ReplayUsesInputTime, Is.False);
+            }
+            finally
+            {
+                LatencyLab.Configure(saved);
+            }
+        }
+
         [TestCase(true, true, 4.5)]
         [TestCase(false, true, 5)]
         [TestCase(true, false, 5)]
@@ -38,6 +73,7 @@ namespace osu.Game.Tests.NonVisual
             var decoder = new LegacyScoreDecoderTest.TestLegacyScoreDecoder { RestoreInputTime = restore };
             var replay = decoder.Parse(buffer).Replay;
             Assert.That(replay.PreserveInputTime, Is.EqualTo(record && restore));
+            Assert.That(replay.SliderTracking, Is.Null, "Older recordings do not contain a slider rule.");
             Assert.That(replay.Frames.Count, Is.EqualTo(2));
             Assert.That(replay.Frames[1].Time - replay.Frames[0].Time, Is.EqualTo(gap).Within(.001));
             Assert.That(((OsuReplayFrame)replay.Frames[0]).Actions, Does.Contain(OsuAction.LeftButton));
@@ -61,6 +97,34 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(replay.Frames[1].Time - replay.Frames[0].Time, Is.EqualTo(0.25));
             Assert.That(replay.Frames[2].Time - replay.Frames[1].Time, Is.EqualTo(4.5));
             Assert.That(((ManiaReplayFrame)replay.Frames[2]).Actions, Is.EqualTo(new[] { ManiaAction.Key2 }));
+        }
+
+        [Test]
+        public void QuantisationKeepsBothSidesOfWholeAndHalfMillisecondEdges()
+        {
+            var source = new Replay { PreserveInputTime = true };
+            var body = new Replay();
+            // Include negative lead-in times and both directions of round-to-even ties.
+            for (int i = -10000; i <= 10000; i++)
+            {
+                double time = i / 10000d;
+                source.Frames.Add(new ManiaReplayFrame(time));
+                body.Frames.Add(new ManiaReplayFrame(Math.Round(time)));
+            }
+
+            Assert.That(ReplayFractions.Restore(body, ReplayFractions.Encode(source)), Is.True);
+            double maxError = 0;
+            for (int i = 0; i < body.Frames.Count; i++)
+            {
+                double time = source.Frames[i].Time;
+                double restored = body.Frames[i].Time;
+                maxError = Math.Max(maxError, Math.Abs(time - restored));
+                double nearestEdge = Math.Round(time * 2) / 2;
+                if (Math.Sign(restored - nearestEdge) != Math.Sign(time - nearestEdge))
+                    Assert.Fail($"Replaying {time} as {restored} crossed {nearestEdge}.");
+            }
+
+            Assert.That(maxError, Is.LessThan(0.001));
         }
 
         [Test]

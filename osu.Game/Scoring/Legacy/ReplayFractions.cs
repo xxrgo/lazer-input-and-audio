@@ -22,8 +22,16 @@ namespace osu.Game.Scoring.Legacy
             {
                 double value = replay.Frames[i].Time;
                 if (!double.IsFinite(value)) return null;
-                short remainder = (short)Math.Round((value - Math.Round(value)) * 1000);
-                BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(i * 2), remainder);
+                double fraction = value - Math.Round(value);
+                int remainder = (int)Math.Round(fraction * 1000);
+
+                // A hit just outside an inclusive window must not round onto the edge.
+                // Reserve whole and half milliseconds for exact times. Other timestamps
+                // stay on the same side of those boundaries, within one microsecond.
+                if (fraction != 0 && Math.Abs(fraction) < 0.5)
+                    remainder = Math.Sign(fraction) * Math.Clamp(Math.Abs(remainder), 1, 499);
+
+                BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(i * 2), (short)remainder);
             }
             return Convert.ToBase64String(data);
         }

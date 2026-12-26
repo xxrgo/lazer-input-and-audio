@@ -231,7 +231,10 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables
 
             double delay = (Clock as FrameStabilityContainer)?.AutomaticExpiryDelay ?? 0;
             bool following = Tracking;
-            if (useHistory || (LatencyLab.Current is { UsesEventTime: true } play && play.Has(LatencyMode.ContinuousInput) && timeOffset >= 0))
+            bool continuous = Clock is FrameStabilityContainer { ReplayInputHandler: not null } replay
+                ? replay.ReplayUsesContinuousInput && !replay.IsRewinding
+                : LatencyLab.Current is { UsesEventTime: true } play && play.Has(LatencyMode.ContinuousInput);
+            if (useHistory || (continuous && timeOffset >= 0))
             {
                 // Do not credit re-entry after the tick or penalise a departure
                 // after it. The history is newest first and starts at -infinity.

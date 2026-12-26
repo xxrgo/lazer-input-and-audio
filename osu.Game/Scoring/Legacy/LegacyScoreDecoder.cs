@@ -10,6 +10,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
+using osu.Framework.Latency;
 using osu.Game.Beatmaps;
 using osu.Game.Beatmaps.Formats;
 using osu.Game.Beatmaps.Legacy;
@@ -145,8 +146,13 @@ namespace osu.Game.Scoring.Legacy
                             PopulateTotalScoreWithoutMods(score.ScoreInfo);
 
                         score.ScoreInfo.Pauses.AddRange(readScore.Pauses);
-                        if ((RestoreInputTime ?? Framework.Latency.LatencyLab.UsesEventTime) && currentRuleset.RulesetInfo.OnlineID is 0 or 3)
-                            ReplayFractions.Restore(score.Replay, readScore.InputTimeRemainders);
+                        bool restoreTime = RestoreInputTime ?? (LatencyLab.UsesEventTime || LatencyLab.Has(LatencyMode.UncapGameplay));
+                        if (restoreTime && currentRuleset.RulesetInfo.OnlineID is 0 or 3)
+                        {
+                            bool restored = ReplayFractions.Restore(score.Replay, readScore.InputTimeRemainders);
+                            if (restored && currentRuleset.RulesetInfo.OnlineID == 0 && readScore.SliderTracking is { } tracking && Enum.IsDefined(tracking))
+                                score.Replay.SliderTracking = tracking;
+                        }
                     });
                 }
             }

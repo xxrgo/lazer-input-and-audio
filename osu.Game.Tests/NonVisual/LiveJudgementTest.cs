@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using NUnit.Framework;
@@ -41,7 +42,11 @@ using osu.Game.Rulesets.Osu.UI;
 using osu.Game.Rulesets.Scoring;
 using osu.Game.Rulesets.UI;
 using osu.Game.Scoring;
+using osu.Game.Scoring.Legacy;
 using osu.Game.Skinning;
+using osu.Game.Tests.Beatmaps;
+using osu.Game.Tests.Beatmaps.Formats;
+using osu.Game.Tests.Resources;
 using osu.Game.Tests.Visual;
 using osuTK;
 using Key = osuTK.Input.Key;
@@ -145,7 +150,7 @@ namespace osu.Game.Tests.NonVisual
             }
         }
 
-        private void verifyReplay()
+        private void verifyReplay(LatencyMode replayMode = LatencyMode.IndependentJudgement)
         {
             var replay = new List<JudgementResult>();
             var expected = new Dictionary<HitObject, HitResult>();
@@ -168,7 +173,7 @@ namespace osu.Game.Tests.NonVisual
                 var previous = LatencyLab.Mode;
                 try
                 {
-                    LatencyLab.Select(LatencyMode.IndependentJudgement);
+                    Assert.That(LatencyLab.Select(replayMode), Is.True);
                     drawable.SetReplayScore(score);
                 }
                 finally
@@ -519,6 +524,76 @@ namespace osu.Game.Tests.NonVisual
                 manual.CurrentTime = 1150;
             });
             verifyReplay();
+        }
+
+        [TestCase(false, -1)]
+        [TestCase(false, 1)]
+        [TestCase(true, -1)]
+        [TestCase(true, 1)]
+        [TestCase(false, -1, 0.0001)]
+        [TestCase(false, 1, 0.0001)]
+        [TestCase(false, 1, 0.0004)]
+        [TestCase(true, -1, 0.0001)]
+        [TestCase(true, 1, 0.0001)]
+        [TestCase(true, 1, 0.0004)]
+        public void UncappedFrameAtHitWindowEdgeSurvivesReplay(bool mania, int direction, double outside = 0)
+        {
+            IBeatmap map = mania
+                ? new ManiaBeatmap(new StageDefinition(4))
+                {
+                    BeatmapInfo = { Ruleset = new ManiaRuleset().RulesetInfo },
+                    HitObjects = [new Note { StartTime = 1000, Column = 0 }]
+                }
+                : new OsuBeatmap
+                {
+                    BeatmapInfo = { Ruleset = new OsuRuleset().RulesetInfo },
+                    HitObjects = [new HitCircle { StartTime = 1000, Position = new Vector2(200) }]
+                };
+            loadMap(map);
+
+            // At OD5 the two outermost top-grade instants round out of the window in the integer body.
+            double edge = 1000 + direction * ((mania ? 19.5 : 49.5) + outside);
+            AddStep("uncap without event-time judgement", () =>
+            {
+                detach();
+                restoreMode = LatencyLab.Mode;
+                Assert.That(LatencyLab.Select(LatencyMode.UncapGameplay), Is.True);
+                clock.LiveTimeline = LatencyLab.BeginPlay();
+                Assert.That(clock.UsesLiveInputTime, Is.False);
+                manual.CurrentTime = edge - 0.125;
+            });
+            AddUntilStep("frame before the edge", () => clock.CurrentTime == edge - 0.125);
+            AddStep("advance one 8 kHz frame", () => manual.CurrentTime = edge);
+            AddUntilStep("at the edge", () => clock.CurrentTime == edge);
+            AddStep("hit and round-trip through the score file", () =>
+            {
+                InputManager input = mania ? drawable.ChildrenOfType<ManiaInputManager>().First() : ((DrawableOsuRuleset)drawable).KeyBindingInputManager;
+                if (!mania)
+                    move(drawable.Playfield.GamefieldToScreenSpace(new Vector2(200))).Apply(input.CurrentState, input);
+
+                var button = mania ? Key.D : Key.Z;
+                key(button).Apply(input.CurrentState, input);
+                key(button, false).Apply(input.CurrentState, input);
+                Assert.That(results.Single().RawTime, Is.EqualTo(edge));
+                var expected = outside == 0
+                    ? (mania ? HitResult.Perfect : HitResult.Great)
+                    : (mania ? HitResult.Great : HitResult.Ok);
+                Assert.That(results.Single().Type, Is.EqualTo(expected));
+
+                var ruleset = map.BeatmapInfo.Ruleset;
+                score.ScoreInfo = TestResources.CreateTestScoreInfo(ruleset);
+                using var stream = new MemoryStream();
+                new LegacyScoreEncoder(score, new TestBeatmap(ruleset)).Encode(stream, true);
+                using var originalBody = new MemoryStream(stream.ToArray());
+                var legacy = new LegacyScoreDecoderTest.TestLegacyScoreDecoder { RestoreInputTime = false }.Parse(originalBody).Replay;
+                Assert.That(legacy.Frames.Any(f => f.Time == Math.Round(edge)), Is.True);
+                Assert.That(legacy.Frames.Any(f => f.Time == edge), Is.False);
+                stream.Position = 0;
+                score.Replay = new LegacyScoreDecoderTest.TestLegacyScoreDecoder().Parse(stream).Replay;
+                double recorded = score.Replay.Frames.First(f => f is OsuReplayFrame { Actions.Count: > 0 } or ManiaReplayFrame { Actions.Count: > 0 }).Time;
+                Assert.That(recorded, Is.EqualTo(edge).Within(outside == 0 ? 0 : 0.001));
+            });
+            verifyReplay(LatencyMode.UncapGameplay);
         }
 
         [TestCase(1)]

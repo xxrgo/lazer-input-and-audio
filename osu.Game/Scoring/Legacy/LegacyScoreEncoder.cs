@@ -134,6 +134,8 @@ namespace osu.Game.Scoring.Legacy
         {
             var data = LegacyReplaySoloScoreInfo.FromScore(score.ScoreInfo);
             data.InputTimeRemainders = ReplayFractions.Encode(score.Replay);
+            if (data.InputTimeRemainders != null && score.ScoreInfo.Ruleset.OnlineID == 0)
+                data.SliderTracking = score.Replay.SliderTracking;
             return compress(data.Serialize());
         }
 

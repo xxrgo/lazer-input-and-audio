@@ -11,7 +11,9 @@ using osu.Framework.Graphics;
 using osu.Framework.Input;
 using osu.Framework.Input.Bindings;
 using osu.Framework.Input.Events;
+using osu.Framework.Latency;
 using osu.Game.Online.Spectator;
+using osu.Game.Replays;
 using osu.Game.Rulesets.Replays;
 using osu.Game.Scoring;
 using osuTK;
@@ -40,12 +42,6 @@ namespace osu.Game.Rulesets.UI
             this.target = target;
 
             RelativeSizeAxes = Axes.Both;
-        }
-
-        protected override void LoadComplete()
-        {
-            base.LoadComplete();
-            inputManager = GetContainingInputManager();
         }
 
         protected override void Update()
@@ -83,19 +79,32 @@ namespace osu.Game.Rulesets.UI
             if (!important && last != null && Time.Current - last.Time < (1000d / RecordFrameRate) * Clock.Rate)
                 return;
 
-            var atEvent = Framework.Latency.GameplayTimeline.HistoricalPosition ?? inputManager.CurrentState.Mouse.Position;
+            // A judgement can request a frame after attachment but before this recorder's first update.
+            inputManager ??= GetContainingInputManager();
+            var atEvent = GameplayTimeline.HistoricalPosition ?? inputManager.CurrentState.Mouse.Position;
             var position = ScreenSpaceToGamefield?.Invoke(atEvent) ?? atEvent;
 
             var frame = HandleFrame(position, pressedActions, last);
 
             if (frame != null)
             {
-                if (Clock is FrameStabilityContainer { LiveTimeline.UsesEventTime: true })
+                if (Clock is FrameStabilityContainer { LiveTimeline: { } play } frameClock)
                 {
-                    target.Replay.PreserveInputTime = true;
-                    if (last != null && frame.Time < last.Time)
+                    // Uncapped updates can land on a fractional hit window even without event-time judgement.
+                    if (play.UsesEventTime || play.Has(LatencyMode.UncapGameplay))
                     {
-                        if (Framework.Latency.GameplayTimeline.HistoricalPosition != null && InsertEarlierAction(target.Replay.Frames, frame))
+                        target.Replay.PreserveInputTime = true;
+                        if (frameClock.IsJudgingLive)
+                            target.Replay.SliderTracking = ReplaySliderTracking.Independent;
+                        else
+                            target.Replay.SliderTracking ??= play.UsesEventTime && play.Has(LatencyMode.ContinuousInput)
+                                ? ReplaySliderTracking.Continuous
+                                : ReplaySliderTracking.CurrentFrame;
+                    }
+
+                    if (play.UsesEventTime && last != null && frame.Time < last.Time)
+                    {
+                        if (GameplayTimeline.HistoricalPosition != null && InsertEarlierAction(target.Replay.Frames, frame))
                             return;
                         frame.Time = last.Time;
                     }
